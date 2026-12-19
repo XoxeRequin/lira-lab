@@ -192,6 +192,7 @@ export interface PolaroidBulkItem {
   sourceImg: CanvasImageSource;
   sourceDimensions: { w: number; h: number };
   objectUrl: string;
+  croppedPreviewUrl?: string | null;
   cropZoom: number;
   cropOffset: { x: number; y: number };
   caption: string;

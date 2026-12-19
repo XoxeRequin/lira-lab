@@ -18,6 +18,7 @@ import {
   SVG_DEFAULT_CONFIG,
 } from './types/layout';
 import {
+  buildBulkItemLayoutConfig,
   createDefaultCalendar2027Canvas,
   createSamplePortraitCanvas,
   drawImageWithAspectTransform,
@@ -26,7 +27,9 @@ import {
   exportPolaroidBulkAsZip,
   exportSheetAsJpeg,
   getAspectCoverZoom,
+  getSquareCoverZoom,
 } from './utils/canvasRenderer';
+import { ensureGoogleFontLoaded } from './utils/googleFonts';
 import { buildStandaloneOfflineHtml } from './utils/offlineHtmlGenerator';
 
 function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
@@ -120,6 +123,24 @@ function canvasSourceToDataUrl(src: CanvasImageSource): string | null {
   }
 }
 
+function generateCropThumbDataUrl(src: HTMLCanvasElement, maxSize = 220): string | null {
+  try {
+    const w = src.width;
+    const h = src.height;
+    if (!w || !h) return null;
+    const scale = Math.min(1, maxSize / Math.max(w, h));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * scale));
+    c.height = Math.max(1, Math.round(h * scale));
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(src, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.88);
+  } catch {
+    return null;
+  }
+}
+
 function readStoredConfigForMode(mode: EditorMode): LayoutConfig {
   const defaults = getDefaultConfigForMode(mode);
   try {
@@ -173,11 +194,7 @@ export default function App() {
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [photoDimensions, setPhotoDimensions] = useState<{ w: number; h: number } | null>(null);
 
-  // Polaroid & Bola de Natal 1:1 and 3x4_cliente 3:4 cropped canvas state
-  const [polaroidCroppedCanvas, setPolaroidCroppedCanvas] = useState<HTMLCanvasElement | null>(null);
-  const [polaroidCroppedPreviewUrl, setPolaroidCroppedPreviewUrl] = useState<string | null>(null);
-  const [bolaCroppedCanvas, setBolaCroppedCanvas] = useState<HTMLCanvasElement | null>(null);
-  const [bolaCroppedPreviewUrl, setBolaCroppedPreviewUrl] = useState<string | null>(null);
+  // 3x4_cliente 3:4 cropped canvas state (Polaroid & Bola de Natal live inside their unified items[] arrays)
   const [clienteACroppedCanvas, setClienteACroppedCanvas] = useState<HTMLCanvasElement | null>(null);
   const [clienteACroppedPreviewUrl, setClienteACroppedPreviewUrl] = useState<string | null>(null);
   const [clienteACropState, setClienteACropState] = useState<{
@@ -223,11 +240,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       [...bulkItemsRef.current, ...bolaBulkItemsRef.current].forEach((it) => {
-        try {
-          URL.revokeObjectURL(it.objectUrl);
-        } catch {
-          // Ignore
-        }
+        safeRevokeBlobUrl(it.objectUrl);
       });
       chaveiroBulkItemsRef.current.forEach((it) => {
         safeRevokeBlobUrl(it.photoA?.objectUrl);
@@ -335,8 +348,82 @@ export default function App() {
     };
   }, []);
 
+  const createBulkItemFromFile = useCallback(
+    async (file: File, baseConfig: LayoutConfig): Promise<PolaroidBulkItem> => {
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const img = await loadImageFromUrl(objectUrl);
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const coverZoom = getSquareCoverZoom(w, h);
+        return {
+          id: `pol_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+          fileName: file.name,
+          sourceImg: img,
+          sourceDimensions: { w, h },
+          objectUrl,
+          croppedPreviewUrl: null,
+          cropZoom: coverZoom,
+          cropOffset: { x: 0, y: 0 },
+          caption: '',
+          font: baseConfig.polaroidFont,
+          fontSizeMm: baseConfig.polaroidFontSizeMm,
+          textColor: baseConfig.polaroidTextColor,
+          captionOffsetYMm: baseConfig.polaroidCaptionOffsetYMm,
+        };
+      } catch (err) {
+        safeRevokeBlobUrl(objectUrl);
+        throw err;
+      }
+    },
+    []
+  );
+
+  const handleReplaceSquarePhoto = useCallback(
+    async (file: File) => {
+      const isBola = mode === 'bola_natal';
+      const currentItems = isBola ? bolaBulkItemsRef.current : bulkItemsRef.current;
+      const prevItem = currentItems[0] ?? null;
+
+      const basePolaroidConfig: LayoutConfig =
+        !isBola && prevItem
+          ? {
+              ...configsByMode.polaroid,
+              polaroidFont: prevItem.font,
+              polaroidFontSizeMm: prevItem.fontSizeMm,
+              polaroidTextColor: prevItem.textColor,
+              polaroidCaptionOffsetYMm: prevItem.captionOffsetYMm,
+            }
+          : configsByMode.polaroid;
+
+      try {
+        const created = await createBulkItemFromFile(file, basePolaroidConfig);
+        if (!isBola && prevItem) {
+          created.caption = prevItem.caption;
+        }
+        if (currentItems.length > 0) {
+          currentItems.forEach((it) => safeRevokeBlobUrl(it.objectUrl));
+        }
+        const setItems = isBola ? setBolaBulkItems : setPolaroidBulkItems;
+        const setSelected = isBola ? setSelectedBolaBulkId : setSelectedBulkId;
+        setItems([created]);
+        setSelected(created.id);
+        setCropTargetMode(isBola ? 'bola_natal' : 'polaroid');
+        setCropTargetBulkId(created.id);
+        setIsCropModalOpen(true);
+      } catch {
+        showToast('Não foi possível ler a imagem selecionada.');
+      }
+    },
+    [mode, configsByMode.polaroid, createBulkItemFromFile, showToast]
+  );
+
   const handleSelectPhotoFile = useCallback(
     async (file: File) => {
+      if (mode === 'polaroid' || mode === 'bola_natal') {
+        await handleReplaceSquarePhoto(file);
+        return;
+      }
       try {
         const dataUrl = await readFileAsDataUrl(file);
         const img = await loadImageFromUrl(dataUrl);
@@ -345,19 +432,11 @@ export default function App() {
         setPhotoName(file.name);
         setPhotoPreviewUrl(dataUrl);
         setPhotoDimensions({ w: img.naturalWidth, h: img.naturalHeight });
-        setPolaroidCroppedCanvas(null);
-        setPolaroidCroppedPreviewUrl(null);
-        setBolaCroppedCanvas(null);
-        setBolaCroppedPreviewUrl(null);
         setClienteACroppedCanvas(null);
         setClienteACroppedPreviewUrl(null);
         setClienteACropState(null);
 
-        if (mode === 'polaroid' || mode === 'bola_natal') {
-          setCropTargetMode(mode);
-          setCropTargetBulkId(null);
-          setIsCropModalOpen(true);
-        } else if (mode === '3x4_cliente') {
+        if (mode === '3x4_cliente') {
           setCropTargetMode('cliente_a');
           setCropTargetBulkId(null);
           setIsCropModalOpen(true);
@@ -372,7 +451,7 @@ export default function App() {
         showToast('Não foi possível ler a imagem selecionada.');
       }
     },
-    [mode, showToast]
+    [mode, handleReplaceSquarePhoto, showToast]
   );
 
   const handleSelectClienteBFile = useCallback(
@@ -691,53 +770,35 @@ export default function App() {
     setIsCropModalOpen(true);
   }, []);
 
-  const createBulkItemFromFile = useCallback(
-    async (file: File, baseConfig: LayoutConfig): Promise<PolaroidBulkItem> => {
-      const objectUrl = URL.createObjectURL(file);
-      try {
-        const img = await loadImageFromUrl(objectUrl);
-        const w = img.naturalWidth || img.width;
-        const h = img.naturalHeight || img.height;
-        const coverZoom =
-          w > 0 && h > 0 ? Number((Math.max(w, h) / Math.min(w, h)).toFixed(4)) : 1;
-        return {
-          id: `pol_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
-          fileName: file.name,
-          sourceImg: img,
-          sourceDimensions: { w, h },
-          objectUrl,
-          cropZoom: coverZoom,
-          cropOffset: { x: 0, y: 0 },
-          caption: '',
-          font: baseConfig.polaroidFont,
-          fontSizeMm: baseConfig.polaroidFontSizeMm,
-          textColor: baseConfig.polaroidTextColor,
-          captionOffsetYMm: baseConfig.polaroidCaptionOffsetYMm,
-        };
-      } catch (err) {
-        URL.revokeObjectURL(objectUrl);
-        throw err;
-      }
-    },
-    []
-  );
-
   const handleSelectPhotoFiles = useCallback(
     async (files: File[]) => {
       const imageFiles = files.filter((f) => f.type.startsWith('image/'));
       if (imageFiles.length === 0) return;
 
-      const isBola = mode === 'bola_natal';
-      const activeItemsLen = isBola ? bolaBulkItems.length : polaroidBulkItems.length;
-      const modeLabel = isBola ? 'Bola de Natal' : 'Polaroid';
-
-      // Single photo when NOT in bulk mode -> preserve single 1:1 crop flow
-      if (activeItemsLen === 0 && imageFiles.length === 1) {
+      if (mode !== 'polaroid' && mode !== 'bola_natal') {
         await handleSelectPhotoFile(imageFiles[0]);
         return;
       }
 
-      const basePolaroidConfig = configsByMode.polaroid;
+      const isBola = mode === 'bola_natal';
+      const currentItems = isBola ? bolaBulkItemsRef.current : bulkItemsRef.current;
+      const activeSelId = isBola ? selectedBolaBulkId : selectedBulkId;
+      const modeLabel = isBola ? 'Bola de Natal' : 'Polaroid';
+
+      const refItem =
+        !isBola && currentItems.length > 0
+          ? currentItems.find((it) => it.id === activeSelId) ?? currentItems[0]
+          : null;
+      const basePolaroidConfig: LayoutConfig = refItem
+        ? {
+            ...configsByMode.polaroid,
+            polaroidFont: refItem.font,
+            polaroidFontSizeMm: refItem.fontSizeMm,
+            polaroidTextColor: refItem.textColor,
+            polaroidCaptionOffsetYMm: refItem.captionOffsetYMm,
+          }
+        : configsByMode.polaroid;
+
       const settled = await Promise.allSettled(
         imageFiles.map((file) => createBulkItemFromFile(file, basePolaroidConfig))
       );
@@ -751,17 +812,19 @@ export default function App() {
         return;
       }
 
-      if (isBola) {
-        if (bolaBulkItems.length > 0) {
-          setBolaBulkItems((prev) => [...prev, ...created]);
-          showToast(
-            `${created.length} ${created.length === 1 ? 'foto adicionada' : 'fotos adicionadas'} ao lote ${modeLabel}.`
-          );
+      const setItems = isBola ? setBolaBulkItems : setPolaroidBulkItems;
+      const setSelected = isBola ? setSelectedBolaBulkId : setSelectedBulkId;
+
+      if (currentItems.length === 0) {
+        setItems(created);
+        setSelected(created[0].id);
+        if (created.length === 1) {
+          setCropTargetMode(isBola ? 'bola_natal' : 'polaroid');
+          setCropTargetBulkId(created[0].id);
+          setIsCropModalOpen(true);
         } else {
           setIsCropModalOpen(false);
           setCropTargetBulkId(null);
-          setBolaBulkItems(created);
-          setSelectedBolaBulkId(created[0].id);
           showToast(
             `Modo Lote ${modeLabel} ativado com ${created.length} fotos (corte 1:1 centralizado).`
           );
@@ -769,31 +832,26 @@ export default function App() {
         return;
       }
 
-      if (polaroidBulkItems.length > 0) {
-        setPolaroidBulkItems((prev) => [...prev, ...created]);
+      // Already had 1+ items -> append preserving existing photos, crops & captions
+      setItems((prev) => [...prev, ...created]);
+      setSelected((cur) => cur || currentItems[0].id);
+      setIsCropModalOpen(false);
+      setCropTargetBulkId(null);
+      const totalAfter = currentItems.length + created.length;
+      if (currentItems.length === 1) {
         showToast(
-          `${created.length} ${created.length === 1 ? 'foto adicionada' : 'fotos adicionadas'} ao lote ${modeLabel}.`
+          `${created.length} ${created.length === 1 ? 'foto adicionada' : 'fotos adicionadas'}. Modo Lote ${modeLabel} ativado (${totalAfter} fotos).`
         );
       } else {
-        setPhotoImg(null);
-        setPhotoName(null);
-        setPhotoPreviewUrl(null);
-        setPhotoDimensions(null);
-        setPolaroidCroppedCanvas(null);
-        setPolaroidCroppedPreviewUrl(null);
-        setIsCropModalOpen(false);
-        setCropTargetBulkId(null);
-        setPolaroidBulkItems(created);
-        setSelectedBulkId(created[0].id);
         showToast(
-          `Modo Lote ${modeLabel} ativado com ${created.length} fotos (corte 1:1 centralizado).`
+          `${created.length} ${created.length === 1 ? 'foto adicionada' : 'fotos adicionadas'} ao lote ${modeLabel} (${totalAfter} fotos).`
         );
       }
     },
     [
       mode,
-      bolaBulkItems.length,
-      polaroidBulkItems.length,
+      selectedBolaBulkId,
+      selectedBulkId,
       configsByMode.polaroid,
       createBulkItemFromFile,
       handleSelectPhotoFile,
@@ -804,62 +862,94 @@ export default function App() {
   const handleRemoveBulkItem = useCallback(
     (id: string) => {
       const isBola = mode === 'bola_natal';
+      const current = isBola ? bolaBulkItemsRef.current : bulkItemsRef.current;
+      const idx = current.findIndex((it) => it.id === id);
+      if (idx === -1) return;
+
+      safeRevokeBlobUrl(current[idx].objectUrl);
+      const next = current.filter((it) => it.id !== id);
+
       const setItems = isBola ? setBolaBulkItems : setPolaroidBulkItems;
       const setSelected = isBola ? setSelectedBolaBulkId : setSelectedBulkId;
 
-      setItems((prev) => {
-        const idx = prev.findIndex((it) => it.id === id);
-        if (idx === -1) return prev;
-        try {
-          URL.revokeObjectURL(prev[idx].objectUrl);
-        } catch {
-          // Ignore
-        }
-        const next = prev.filter((it) => it.id !== id);
-        setSelected((curSelected) => {
-          if (curSelected !== id) return curSelected;
-          if (next.length === 0) return null;
-          return next[Math.min(idx, next.length - 1)].id;
-        });
-        return next;
-      });
+      setItems(next);
+      if (next.length === 0) {
+        setSelected(null);
+      } else if (next.length === 1) {
+        setSelected(next[0].id);
+        showToast(
+          isBola
+            ? 'Voltou para a folha única mantendo a foto restante.'
+            : 'Voltou para a Polaroid única mantendo a foto e a legenda.'
+        );
+      } else {
+        setSelected((curSelected) =>
+          curSelected !== id
+            ? curSelected
+            : next[Math.min(idx, next.length - 1)].id
+        );
+      }
+
       if (cropTargetBulkId === id) {
         setIsCropModalOpen(false);
         setCropTargetBulkId(null);
       }
     },
-    [mode, cropTargetBulkId]
+    [mode, cropTargetBulkId, showToast]
   );
 
   const handleClearBulkItems = useCallback(() => {
     const isBola = mode === 'bola_natal';
+    const current = isBola ? bolaBulkItemsRef.current : bulkItemsRef.current;
+    const wasBulk = current.length >= 2;
+    current.forEach((it) => safeRevokeBlobUrl(it.objectUrl));
+
     const setItems = isBola ? setBolaBulkItems : setPolaroidBulkItems;
     const setSelected = isBola ? setSelectedBolaBulkId : setSelectedBulkId;
-
-    setItems((prev) => {
-      prev.forEach((it) => {
-        try {
-          URL.revokeObjectURL(it.objectUrl);
-        } catch {
-          // Ignore
-        }
-      });
-      return [];
-    });
+    setItems([]);
     setSelected(null);
     setCropTargetBulkId(null);
     setIsCropModalOpen(false);
-    showToast(isBola ? 'Lote Bola de Natal limpo.' : 'Lote Polaroid limpo.');
+    if (wasBulk) {
+      showToast(isBola ? 'Lote Bola de Natal limpo.' : 'Lote Polaroid limpo.');
+    }
   }, [mode, showToast]);
 
   const handleUpdateSelectedBulkItem = useCallback(
     (patch: Partial<PolaroidBulkItem>) => {
-      if (!selectedBulkId) return;
+      const targetId = selectedBulkId ?? bulkItemsRef.current[0]?.id;
+      if (!targetId) return;
       setPolaroidBulkItems((prev) =>
         prev.map((item) =>
-          item.id === selectedBulkId ? { ...item, ...patch } : item
+          item.id === targetId ? { ...item, ...patch } : item
         )
       );
+      // Mirror style fields into mode default when editing single Polaroid
+      if (bulkItemsRef.current.length === 1) {
+        const hasStylePatch =
+          patch.font !== undefined ||
+          patch.fontSizeMm !== undefined ||
+          patch.textColor !== undefined ||
+          patch.captionOffsetYMm !== undefined;
+        if (hasStylePatch) {
+          setConfigsByMode((prevAll) => ({
+            ...prevAll,
+            polaroid: {
+              ...prevAll.polaroid,
+              ...(patch.font !== undefined ? { polaroidFont: patch.font } : {}),
+              ...(patch.fontSizeMm !== undefined
+                ? { polaroidFontSizeMm: patch.fontSizeMm }
+                : {}),
+              ...(patch.textColor !== undefined
+                ? { polaroidTextColor: patch.textColor }
+                : {}),
+              ...(patch.captionOffsetYMm !== undefined
+                ? { polaroidCaptionOffsetYMm: patch.captionOffsetYMm }
+                : {}),
+            },
+          }));
+        }
+      }
     },
     [selectedBulkId]
   );
@@ -900,45 +990,67 @@ export default function App() {
     const spec = getModeGridSpec(mode);
     const nameSlug = mode === '3x4_cal' ? '3x4' : mode;
     const dataUrl = sample.toDataURL('image/png');
+
+    if (mode === 'polaroid' || mode === 'bola_natal') {
+      const isBola = mode === 'bola_natal';
+      const current = isBola ? bolaBulkItemsRef.current : bulkItemsRef.current;
+      current.forEach((it) => safeRevokeBlobUrl(it.objectUrl));
+      const basePol = configsByMode.polaroid;
+      const sampleItem: PolaroidBulkItem = {
+        id: `pol_sample_${Date.now()}`,
+        fileName: `retrato_teste_${nameSlug}.png`,
+        sourceImg: sample,
+        sourceDimensions: { w: sample.width, h: sample.height },
+        objectUrl: dataUrl,
+        croppedPreviewUrl: dataUrl,
+        cropZoom: getSquareCoverZoom(sample.width, sample.height),
+        cropOffset: { x: 0, y: 0 },
+        caption: '',
+        font: basePol.polaroidFont,
+        fontSizeMm: basePol.polaroidFontSizeMm,
+        textColor: basePol.polaroidTextColor,
+        captionOffsetYMm: basePol.polaroidCaptionOffsetYMm,
+      };
+      if (isBola) {
+        setBolaBulkItems([sampleItem]);
+        setSelectedBolaBulkId(sampleItem.id);
+      } else {
+        setPolaroidBulkItems([sampleItem]);
+        setSelectedBulkId(sampleItem.id);
+      }
+      showToast(`Foto de teste ${spec.labelShort} carregada.`);
+      return;
+    }
+
     setPhotoImg(sample);
     setPhotoName(`retrato_teste_${nameSlug}.png`);
     setPhotoPreviewUrl(dataUrl);
     setPhotoDimensions({ w: sample.width, h: sample.height });
-    if (mode === 'polaroid') {
-      setPolaroidCroppedCanvas(sample);
-      setPolaroidCroppedPreviewUrl(dataUrl);
-    } else if (mode === 'bola_natal') {
-      setBolaCroppedCanvas(sample);
-      setBolaCroppedPreviewUrl(dataUrl);
-    } else if (mode === '3x4_cliente') {
+    if (mode === '3x4_cliente') {
       setClienteACroppedCanvas(sample);
       setClienteACroppedPreviewUrl(dataUrl);
       setClienteACropState(null);
     } else {
-      setPolaroidCroppedCanvas(null);
-      setPolaroidCroppedPreviewUrl(null);
-      setBolaCroppedCanvas(null);
-      setBolaCroppedPreviewUrl(null);
       setClienteACroppedCanvas(null);
       setClienteACroppedPreviewUrl(null);
       setClienteACropState(null);
     }
     showToast(`Foto de teste ${spec.labelShort} carregada.`);
-  }, [mode, showToast]);
+  }, [mode, configsByMode.polaroid, showToast]);
 
   const handleClearPhoto = useCallback(() => {
+    if (mode === 'polaroid' || mode === 'bola_natal') {
+      handleClearBulkItems();
+      return;
+    }
     setPhotoImg(null);
     setPhotoName(null);
     setPhotoPreviewUrl(null);
     setPhotoDimensions(null);
-    setPolaroidCroppedCanvas(null);
-    setPolaroidCroppedPreviewUrl(null);
-    setBolaCroppedCanvas(null);
-    setBolaCroppedPreviewUrl(null);
     setClienteACroppedCanvas(null);
     setClienteACroppedPreviewUrl(null);
     setClienteACropState(null);
-  }, []);
+  }, [mode, handleClearBulkItems]);
 
   const handleConfirmPolaroidCrop = useCallback(
     (
@@ -982,8 +1094,12 @@ export default function App() {
           return;
         }
 
-        const setItems =
-          cropTargetMode === 'bola_natal' ? setBolaBulkItems : setPolaroidBulkItems;
+        const isBolaTarget = cropTargetMode === 'bola_natal';
+        const currentList = isBolaTarget
+          ? bolaBulkItemsRef.current
+          : bulkItemsRef.current;
+        const thumbUrl = generateCropThumbDataUrl(cropped);
+        const setItems = isBolaTarget ? setBolaBulkItems : setPolaroidBulkItems;
         setItems((prev) =>
           prev.map((item) =>
             item.id === cropTargetBulkId
@@ -991,17 +1107,26 @@ export default function App() {
                   ...item,
                   cropZoom: cropState.zoom,
                   cropOffset: cropState.offset,
+                  ...(thumbUrl ? { croppedPreviewUrl: thumbUrl } : {}),
                 }
               : item
           )
         );
         setIsCropModalOpen(false);
         setCropTargetBulkId(null);
-        showToast(
-          cropTargetMode === 'bola_natal'
-            ? 'Recorte 1:1 atualizado para a folha selecionada.'
-            : 'Recorte 1:1 atualizado para a Polaroid selecionada.'
-        );
+        if (currentList.length === 1) {
+          showToast(
+            isBolaTarget
+              ? 'Recorte 1:1 aplicado às 2 bolas de Natal (10×15).'
+              : 'Recorte 1:1 aplicado à Polaroid 9×12.'
+          );
+        } else {
+          showToast(
+            isBolaTarget
+              ? 'Recorte 1:1 atualizado para a folha selecionada.'
+              : 'Recorte 1:1 atualizado para a Polaroid selecionada.'
+          );
+        }
         return;
       }
 
@@ -1020,21 +1145,7 @@ export default function App() {
         setClienteBCropState(cropState);
         setIsCropModalOpen(false);
         showToast('Recorte 3:4 aplicado à Foto B.');
-        return;
       }
-
-      if (cropTargetMode === 'bola_natal') {
-        setBolaCroppedCanvas(cropped);
-        setBolaCroppedPreviewUrl(cropped.toDataURL('image/png'));
-        setIsCropModalOpen(false);
-        showToast('Recorte 1:1 aplicado às 2 bolas de Natal (10×15).');
-        return;
-      }
-
-      setPolaroidCroppedCanvas(cropped);
-      setPolaroidCroppedPreviewUrl(cropped.toDataURL('image/png'));
-      setIsCropModalOpen(false);
-      showToast('Recorte 1:1 aplicado à Polaroid 9×12.');
     },
     [cropTargetBulkId, cropTargetMode, showToast]
   );
@@ -1132,13 +1243,25 @@ export default function App() {
 
   const handleSavePreset = useCallback(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.presetForMode(mode), JSON.stringify(config));
+      let configToSave = config;
+      if (mode === 'polaroid' && polaroidBulkItems.length === 1) {
+        const only = polaroidBulkItems[0];
+        configToSave = {
+          ...config,
+          polaroidFont: only.font,
+          polaroidFontSizeMm: only.fontSizeMm,
+          polaroidTextColor: only.textColor,
+          polaroidCaptionOffsetYMm: only.captionOffsetYMm,
+        };
+        setConfigsByMode((prevAll) => ({ ...prevAll, polaroid: configToSave }));
+      }
+      localStorage.setItem(STORAGE_KEYS.presetForMode(mode), JSON.stringify(configToSave));
       const item = EDITOR_MODES.find((m) => m.id === mode);
       showToast(`Padrão salvo para o modo ${item?.shortLabel || mode}.`);
     } catch {
       showToast('Não foi possível salvar a configuração no navegador.');
     }
-  }, [config, mode, showToast]);
+  }, [config, mode, polaroidBulkItems, showToast]);
 
   const handleRestoreSvgDefaults = useCallback(() => {
     const base = getDefaultConfigForMode(mode);
@@ -1165,8 +1288,8 @@ export default function App() {
     showToast(`Coordenadas originais do SVG (${spec.labelShort}) restauradas.`);
   }, [defaultCalendarImg, isCustomCalendar, mode, showToast]);
 
-  const isPolaroidBulk = mode === 'polaroid' && polaroidBulkItems.length > 0;
-  const isBolaBulk = mode === 'bola_natal' && bolaBulkItems.length > 0;
+  const isPolaroidBulk = mode === 'polaroid' && polaroidBulkItems.length >= 2;
+  const isBolaBulk = mode === 'bola_natal' && bolaBulkItems.length >= 2;
   const isChaveiroBulk =
     mode === '3x4_cliente' &&
     config.clienteChaveiroMode &&
@@ -1178,17 +1301,9 @@ export default function App() {
     : activeBulkItems.length;
   const activeSelectedBulkId = mode === 'bola_natal' ? selectedBolaBulkId : selectedBulkId;
   const activeCroppedCanvas =
-    mode === 'bola_natal'
-      ? bolaCroppedCanvas
-      : mode === '3x4_cliente'
-        ? clienteACroppedCanvas
-        : polaroidCroppedCanvas;
+    mode === '3x4_cliente' ? clienteACroppedCanvas : null;
   const activeCroppedPreviewUrl =
-    mode === 'bola_natal'
-      ? bolaCroppedPreviewUrl
-      : mode === '3x4_cliente'
-        ? clienteACroppedPreviewUrl
-        : polaroidCroppedPreviewUrl;
+    mode === '3x4_cliente' ? clienteACroppedPreviewUrl : null;
 
   const handleExportJpeg = useCallback(async () => {
     if (isChaveiroBulk) {
@@ -1245,12 +1360,46 @@ export default function App() {
       return;
     }
 
+    if (mode === 'polaroid') {
+      const singleItem = polaroidBulkItems.length === 1 ? polaroidBulkItems[0] : null;
+      if (singleItem && singleItem.caption.trim()) {
+        const weight = singleItem.font === 'Caveat' ? 500 : 400;
+        await ensureGoogleFontLoaded(singleItem.font, weight).catch(() => {});
+      }
+      const result = exportSheetAsJpeg({
+        mode: 'polaroid',
+        config: singleItem ? buildBulkItemLayoutConfig(config, singleItem) : config,
+        photoImg: singleItem ? singleItem.sourceImg : null,
+        polaroidCropTransform: singleItem
+          ? { zoom: singleItem.cropZoom, offset: singleItem.cropOffset }
+          : null,
+        calendarImg: null,
+      });
+      setLastExport(result);
+      showToast(`Exportado: ${result.filename}`);
+      return;
+    }
+
+    if (mode === 'bola_natal') {
+      const singleItem = bolaBulkItems.length === 1 ? bolaBulkItems[0] : null;
+      const result = exportSheetAsJpeg({
+        mode: 'bola_natal',
+        config: { ...config, orientation: 'portrait' },
+        photoImg: singleItem ? singleItem.sourceImg : null,
+        polaroidCropTransform: singleItem
+          ? { zoom: singleItem.cropZoom, offset: singleItem.cropOffset }
+          : null,
+        calendarImg: null,
+      });
+      setLastExport(result);
+      showToast(`Exportado: ${result.filename}`);
+      return;
+    }
+
     const result = exportSheetAsJpeg({
       mode,
       config:
-        mode === 'bola_natal' || mode === '3x4_cliente'
-          ? { ...config, orientation: 'portrait' }
-          : config,
+        mode === '3x4_cliente' ? { ...config, orientation: 'portrait' } : config,
       photoImg,
       polaroidCroppedImg: activeCroppedCanvas,
       clientePhotoBImg: mode === '3x4_cliente' ? clienteBImg : null,
@@ -1354,13 +1503,18 @@ export default function App() {
       : undefined;
 
   const handleOpenSingleCrop = useCallback(() => {
+    if (mode === 'bola_natal' || mode === 'polaroid') {
+      const list = mode === 'bola_natal' ? bolaBulkItemsRef.current : bulkItemsRef.current;
+      const target = list[0];
+      if (!target) return;
+      setCropTargetMode(mode);
+      setCropTargetBulkId(target.id);
+      setIsCropModalOpen(true);
+      return;
+    }
     if (!photoImg) return;
-    if (mode === 'bola_natal') {
-      setCropTargetMode('bola_natal');
-    } else if (mode === '3x4_cliente') {
+    if (mode === '3x4_cliente') {
       setCropTargetMode('cliente_a');
-    } else {
-      setCropTargetMode('polaroid');
     }
     setCropTargetBulkId(null);
     setIsCropModalOpen(true);

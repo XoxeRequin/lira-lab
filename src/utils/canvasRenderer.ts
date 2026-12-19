@@ -1004,6 +1004,7 @@ export function exportSheetAsJpeg(options: {
   config: LayoutConfig;
   photoImg: CanvasImageSource | null;
   polaroidCroppedImg?: CanvasImageSource | null;
+  polaroidCropTransform?: { zoom: number; offset: { x: number; y: number } } | null;
   clientePhotoBImg?: CanvasImageSource | null;
   clientePhotoBCroppedImg?: CanvasImageSource | null;
   calendarImg: CanvasImageSource | null;
@@ -1014,6 +1015,7 @@ export function exportSheetAsJpeg(options: {
     config: options.config,
     photoImg: options.photoImg,
     polaroidCroppedImg: options.polaroidCroppedImg,
+    polaroidCropTransform: options.polaroidCropTransform,
     clientePhotoBImg: options.clientePhotoBImg,
     clientePhotoBCroppedImg: options.clientePhotoBCroppedImg,
     calendarImg: options.calendarImg,

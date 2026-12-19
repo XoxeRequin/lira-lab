@@ -245,12 +245,19 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const isFixedPortraitMode = isBolaNatal || isClienteMode;
   const isSquareCropMode = isPolaroid || isBolaNatal;
   const isChaveiroBulk = isChaveiroMode && chaveiroBulkItems.length > 0;
-  const isBulkMode = isSquareCropMode && polaroidBulkItems.length > 0;
+  const isBulkMode = isSquareCropMode && polaroidBulkItems.length >= 2;
+  const singleSquareItem =
+    isSquareCropMode && polaroidBulkItems.length === 1
+      ? polaroidBulkItems[0]
+      : null;
   const selectedBulkIndex = isBulkMode
     ? polaroidBulkItems.findIndex((it) => it.id === selectedBulkId)
     : -1;
-  const selectedBulkItem =
-    selectedBulkIndex >= 0 ? polaroidBulkItems[selectedBulkIndex] : null;
+  const selectedBulkItem = isBulkMode
+    ? selectedBulkIndex >= 0
+      ? polaroidBulkItems[selectedBulkIndex]
+      : null
+    : singleSquareItem;
   const selectedChaveiroIndex = isChaveiroBulk
     ? chaveiroBulkItems.findIndex((it) => it.id === selectedChaveiroBulkId)
     : -1;
@@ -289,6 +296,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const [styleAppliedMsg, setStyleAppliedMsg] = useState<string | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const photoReplaceInputRef = useRef<HTMLInputElement>(null);
   const photoBInputRef = useRef<HTMLInputElement>(null);
   const chaveiroSlotAInputRef = useRef<HTMLInputElement>(null);
   const chaveiroSlotBInputRef = useRef<HTMLInputElement>(null);
@@ -319,7 +327,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     textColor?: string;
     captionOffsetYMm?: number;
   }) => {
-    if (isBulkMode && isPolaroid && selectedBulkItem && onUpdateSelectedBulkItem) {
+    if (isPolaroid && selectedBulkItem && onUpdateSelectedBulkItem) {
       onUpdateSelectedBulkItem(patch);
     } else {
       onChangeConfig((prev) => ({
@@ -418,8 +426,15 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const polaroidYPx = Math.round((SHEET_POLAROID_H - polaroidSizePx) / 2);
   const polaroidBottomPx = Math.max(0, SHEET_POLAROID_H - (polaroidYPx + polaroidSizePx));
 
-  const activeThumbUrl =
-    isSquareCropMode || isClienteMode
+  const singleDisplayName = isSquareCropMode
+    ? singleSquareItem?.fileName || null
+    : photoName;
+  const singleDisplayDimensions = isSquareCropMode
+    ? singleSquareItem?.sourceDimensions || null
+    : photoDimensions;
+  const activeThumbUrl = isSquareCropMode
+    ? singleSquareItem?.croppedPreviewUrl || singleSquareItem?.objectUrl || null
+    : isClienteMode
       ? polaroidCroppedPreviewUrl || photoPreviewUrl
       : photoPreviewUrl;
   const activeBThumbUrl = clienteBCroppedPreviewUrl || clienteBPreviewUrl;
@@ -442,6 +457,17 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               onSelectPhotoFile(files[0]);
             }
           }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={photoReplaceInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onSelectPhotoFile(f);
           e.target.value = '';
         }}
       />
@@ -540,10 +566,12 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                     : isSquareCropMode
                       ? isBulkMode
                         ? `Lote ${spec.labelShort} (${polaroidBulkItems.length} fotos)`
-                        : `Foto ${spec.labelShort} (Recorte 1:1 ou Lote)`
+                        : singleSquareItem
+                          ? `Foto ${spec.labelShort} (Recorte 1:1)`
+                          : `Foto ${spec.labelShort} (Recorte 1:1 ou Lote)`
                       : `Foto ${spec.labelShort} do Cliente`}
             </span>
-            {!photoPreviewUrl && !isBulkMode && !isChaveiroBulk && (
+            {!activeThumbUrl && !isBulkMode && !isChaveiroBulk && (
               <button
                 type="button"
                 onClick={onLoadSamplePhoto}
@@ -1023,13 +1051,23 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               }}
               onDragLeave={() => setPhotoDragOver(false)}
               onDrop={handlePhotoDrop}
-              onClick={() => photoInputRef.current?.click()}
+              onClick={() => {
+                if (isSquareCropMode && activeThumbUrl) {
+                  photoReplaceInputRef.current?.click();
+                } else {
+                  photoInputRef.current?.click();
+                }
+              }}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  photoInputRef.current?.click();
+                  if (isSquareCropMode && activeThumbUrl) {
+                    photoReplaceInputRef.current?.click();
+                  } else {
+                    photoInputRef.current?.click();
+                  }
                 }
               }}
               className={`rounded-lg border border-dashed p-3 transition-colors cursor-pointer ${
@@ -1039,42 +1077,68 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               }`}
             >
               {activeThumbUrl ? (
-                <div className="flex items-center gap-3">
-                  <img
-                    src={activeThumbUrl}
-                    alt={isSquareCropMode ? `Miniatura ${spec.labelShort}` : 'Miniatura da foto'}
-                    referrerPolicy="no-referrer"
-                    className={
-                      isSquareCropMode
-                        ? 'w-14 h-14 object-contain bg-white rounded border border-[#2A303D] shrink-0'
-                        : 'w-12 h-16 object-cover rounded border border-[#2A303D] shrink-0'
-                    }
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-medium text-zinc-100 truncate">
-                      {photoName || 'Foto carregada'}
-                    </p>
-                    {photoDimensions && (
-                      <p className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5">
-                        {photoDimensions.w} × {photoDimensions.h} px
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={activeThumbUrl}
+                      alt={isSquareCropMode ? `Miniatura ${spec.labelShort}` : 'Miniatura da foto'}
+                      referrerPolicy="no-referrer"
+                      className={
+                        isSquareCropMode
+                          ? 'w-14 h-14 object-contain bg-white rounded border border-[#2A303D] shrink-0'
+                          : 'w-12 h-16 object-cover rounded border border-[#2A303D] shrink-0'
+                      }
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-medium text-zinc-100 truncate">
+                        {singleDisplayName || 'Foto carregada'}
                       </p>
-                    )}
-                    <div className="flex flex-wrap items-center gap-3 mt-2">
-                      <span className="text-[11px] font-medium text-amber-400 hover:underline">
-                        {isSquareCropMode ? 'Substituir / Enviar Lote' : 'Substituir'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onClearPhoto();
-                        }}
-                        className="text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
-                      >
-                        Limpar
-                      </button>
+                      {singleDisplayDimensions && (
+                        <p className="text-[11px] font-mono tabular-nums text-zinc-400 mt-0.5">
+                          {singleDisplayDimensions.w} × {singleDisplayDimensions.h} px
+                        </p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-3 mt-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (isSquareCropMode) {
+                              photoReplaceInputRef.current?.click();
+                            } else {
+                              photoInputRef.current?.click();
+                            }
+                          }}
+                          className="text-[11px] font-medium text-amber-400 hover:underline cursor-pointer"
+                        >
+                          Substituir
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onClearPhoto();
+                          }}
+                          className="text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          Limpar
+                        </button>
+                      </div>
                     </div>
                   </div>
+                  {isSquareCropMode && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        photoInputRef.current?.click();
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 rounded-md transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Adicionar mais fotos</span>
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="flex items-center gap-3 py-1">
@@ -1240,7 +1304,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             </div>
           )}
 
-          {isSquareCropMode && !isBulkMode && photoPreviewUrl && (
+          {isSquareCropMode && !isBulkMode && singleSquareItem && (
             <button
               type="button"
               onClick={onOpenPolaroidCrop}
@@ -1248,7 +1312,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             >
               <Crop className="w-3.5 h-3.5" />
               <span>
-                {polaroidCroppedPreviewUrl
+                {singleSquareItem.croppedPreviewUrl
                   ? 'Reajustar Recorte 1:1 (Zoom / Borda Branca)'
                   : 'Ajustar Recorte 1:1'}
               </span>

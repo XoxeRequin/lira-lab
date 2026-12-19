@@ -148,7 +148,7 @@ const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
           <button
             type="button"
             title="Remover esta foto do lote"
-            aria-label={`Remover Polaroid #${index + 1}`}
+            aria-label={`Remover ${isBolaNatal ? 'folha' : 'Polaroid'} #${index + 1}`}
             onClick={(e) => {
               e.stopPropagation();
               onRemove(item.id);
@@ -570,8 +570,15 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const isSquareCropMode = isPolaroid || isBolaNatal;
   const isLandscape = !isFixedPortraitMode && config.orientation === 'landscape';
   const isChaveiroBulk = isChaveiroMode && chaveiroBulkItems.length > 0;
-  const isBulkMode =
-    (isSquareCropMode && polaroidBulkItems.length > 0) || isChaveiroBulk;
+  const isSquareBulk = isSquareCropMode && polaroidBulkItems.length >= 2;
+  const isBulkMode = isSquareBulk || isChaveiroBulk;
+  const singleSquareItem =
+    isSquareCropMode && polaroidBulkItems.length === 1
+      ? polaroidBulkItems[0]
+      : null;
+  const effectiveSinglePhotoImg = isSquareCropMode
+    ? singleSquareItem?.sourceImg ?? null
+    : photoImg;
   const spec = getModeGridSpec(mode);
   const dims = getSheetDimensions(mode, config.orientation);
   const canvasW = dims.w;
@@ -585,16 +592,20 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
 
   const selectedBulkIndex = isChaveiroBulk
     ? chaveiroBulkItems.findIndex((it) => it.id === selectedChaveiroBulkId)
-    : isBulkMode
+    : isSquareBulk
       ? polaroidBulkItems.findIndex((it) => it.id === selectedBulkId)
       : -1;
+
+  const activeSinglePolaroidFont = singleSquareItem
+    ? singleSquareItem.font
+    : config.polaroidFont;
 
   // Ensure Google Fonts (preloaded or dynamic custom fonts) trigger a canvas redraw as soon as loaded
   useEffect(() => {
     if (!isPolaroid || isBulkMode || typeof document === 'undefined' || !('fonts' in document)) return;
     let cancelled = false;
-    const weight = config.polaroidFont === 'Caveat' ? 500 : 400;
-    ensureGoogleFontLoaded(config.polaroidFont, weight)
+    const weight = activeSinglePolaroidFont === 'Caveat' ? 500 : 400;
+    ensureGoogleFontLoaded(activeSinglePolaroidFont, weight)
       .then(() => {
         if (!cancelled) setFontRevision((v) => v + 1);
       })
@@ -608,7 +619,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       cancelled = true;
       document.fonts.removeEventListener?.('loadingdone', onLoadingDone);
     };
-  }, [isPolaroid, isBulkMode, config.polaroidFont]);
+  }, [isPolaroid, isBulkMode, activeSinglePolaroidFont]);
 
   // Render preview via requestAnimationFrame for single-sheet modes
   useEffect(() => {
@@ -620,12 +631,25 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       cancelAnimationFrame(rafRef.current);
     }
 
+    const effectiveConfig =
+      isPolaroid && singleSquareItem
+        ? buildBulkItemLayoutConfig(config, singleSquareItem)
+        : isFixedPortraitMode
+          ? { ...config, orientation: 'portrait' as const }
+          : config;
+
     rafRef.current = requestAnimationFrame(() => {
       renderSheetToCanvas(canvas, {
         mode,
-        config: isFixedPortraitMode ? { ...config, orientation: 'portrait' } : config,
-        photoImg,
-        polaroidCroppedImg,
+        config: effectiveConfig,
+        photoImg: effectiveSinglePhotoImg,
+        polaroidCroppedImg: isSquareCropMode ? null : polaroidCroppedImg,
+        polaroidCropTransform: singleSquareItem
+          ? {
+              zoom: singleSquareItem.cropZoom,
+              offset: singleSquareItem.cropOffset,
+            }
+          : null,
         clientePhotoBImg,
         clientePhotoBCroppedImg,
         clienteSwapCounts: config.clienteSwapCounts,
@@ -644,9 +668,12 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   }, [
     isBulkMode,
     isFixedPortraitMode,
+    isPolaroid,
+    isSquareCropMode,
     mode,
     config,
-    photoImg,
+    singleSquareItem,
+    effectiveSinglePhotoImg,
     polaroidCroppedImg,
     clientePhotoBImg,
     clientePhotoBCroppedImg,
@@ -821,7 +848,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             </span>
           </button>
 
-          {isSquareCropMode && !isBulkMode && photoImg && (
+          {isSquareCropMode && !isBulkMode && effectiveSinglePhotoImg && (
             <button
               type="button"
               onClick={onOpenPolaroidCrop}
@@ -1277,7 +1304,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                 : isSquareCropMode
                   ? isBulkMode
                     ? `Solte as fotos para adicionar ao lote ${spec.labelShort}`
-                    : `Solte 1 foto para recorte único ou várias para Lote ${spec.labelShort}`
+                    : singleSquareItem
+                      ? `Solte para adicionar fotos junto da atual (ativa Lote ${spec.labelShort})`
+                      : `Solte 1 foto para recorte único ou várias para Lote ${spec.labelShort}`
                   : isClienteMode
                     ? 'Solte a foto do cliente para recortar em 3:4'
                     : `Solte a foto ${spec.labelShort} para preencher a folha`}
@@ -1290,7 +1319,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                   : isClienteMode
                     ? 'Abre recorte 3:4 com travamento simétrico e replica 9 vezes (grade 3×3)'
                     : isSquareCropMode
-                      ? '1 foto abre recorte 1:1 · 2+ fotos entram no modo Lote (.ZIP)'
+                      ? polaroidBulkItems.length >= 1
+                        ? 'As fotos já carregadas serão preservadas · exportação automática em .ZIP (300 ppcm)'
+                        : '1 foto abre recorte 1:1 · 2+ fotos entram no modo Lote (.ZIP)'
                       : `Preenchimento automático das ${spec.cols * spec.rows} posições ${spec.labelShort} na folha 10×15`}
             </p>
           </div>
