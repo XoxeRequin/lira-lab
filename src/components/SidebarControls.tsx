@@ -2491,7 +2491,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-zinc-300 bg-[#0E1116] hover:bg-[#171B22] border border-[#262C37] rounded-lg transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Restaurar Coordenadas do SVG</span>
+            <span>Restaurar Coordenadas e Medidas</span>
           </button>
         </div>
       </AccordionSection>
