@@ -21,7 +21,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BOLA_NATAL_DEFAULT_SCALE_PERCENT,
+  BOLA_NATAL_MAX_SCALE_PERCENT,
   BOLA_NATAL_MAX_SIZE_CM,
+  BOLA_NATAL_MIN_SCALE_PERCENT,
   BOLA_NATAL_MIN_SIZE_CM,
   BOLA_NATAL_PRESET_CMS,
   ChaveiroBulkItem,
@@ -268,7 +271,11 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const dims = getSheetDimensions(mode, config.orientation);
   const totalPhotos = spec.cols * spec.rows;
   const bolaMetrics = isBolaNatal
-    ? computeBolaNatalMetrics(config.bolaSizeCm, config.bolaGapCm)
+    ? computeBolaNatalMetrics(
+        config.bolaSizeCm,
+        config.bolaGapCm,
+        config.bolaScalePercent
+      )
     : null;
   const clienteGeom = isClienteMode
     ? computeSheetGeometry({ ...config, orientation: 'portrait' }, '3x4_cliente')
@@ -1871,14 +1878,18 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                       type="button"
                       onClick={() =>
                         onChangeConfig((prev) => {
-                          const maxGapCm = Math.max(
-                            0,
-                            (SHEET_PORTRAIT_H - 2 * Math.round(presetCm * PPCM)) / PPCM
+                          const nextMetrics = computeBolaNatalMetrics(
+                            presetCm,
+                            prev.bolaGapCm,
+                            prev.bolaScalePercent
                           );
                           return {
                             ...prev,
                             bolaSizeCm: presetCm,
-                            bolaGapCm: Math.min(prev.bolaGapCm, Number(maxGapCm.toFixed(2))),
+                            bolaGapCm: Math.min(
+                              prev.bolaGapCm,
+                              Number(nextMetrics.maxGapCm.toFixed(2))
+                            ),
                           };
                         })
                       }
@@ -1910,14 +1921,50 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                     BOLA_NATAL_MIN_SIZE_CM,
                     Math.min(BOLA_NATAL_MAX_SIZE_CM, val)
                   );
-                  const maxGapCm = Math.max(
-                    0,
-                    (SHEET_PORTRAIT_H - 2 * Math.round(clampedSize * PPCM)) / PPCM
+                  const nextMetrics = computeBolaNatalMetrics(
+                    clampedSize,
+                    prev.bolaGapCm,
+                    prev.bolaScalePercent
                   );
                   return {
                     ...prev,
                     bolaSizeCm: clampedSize,
-                    bolaGapCm: Math.min(prev.bolaGapCm, Number(maxGapCm.toFixed(2))),
+                    bolaGapCm: Math.min(
+                      prev.bolaGapCm,
+                      Number(nextMetrics.maxGapCm.toFixed(2))
+                    ),
+                  };
+                })
+              }
+            />
+
+            <NumericSliderRow
+              label="Calibração / Escala de Impressão"
+              unit="%"
+              value={bolaMetrics.scalePercent}
+              min={BOLA_NATAL_MIN_SCALE_PERCENT}
+              max={BOLA_NATAL_MAX_SCALE_PERCENT}
+              step={0.5}
+              decimals={1}
+              subLabel={`padrão ${BOLA_NATAL_DEFAULT_SCALE_PERCENT}%`}
+              onChange={(val) =>
+                onChangeConfig((prev) => {
+                  const clampedScale = Math.max(
+                    BOLA_NATAL_MIN_SCALE_PERCENT,
+                    Math.min(BOLA_NATAL_MAX_SCALE_PERCENT, Number(val.toFixed(1)))
+                  );
+                  const nextMetrics = computeBolaNatalMetrics(
+                    prev.bolaSizeCm,
+                    prev.bolaGapCm,
+                    clampedScale
+                  );
+                  return {
+                    ...prev,
+                    bolaScalePercent: clampedScale,
+                    bolaGapCm: Math.min(
+                      prev.bolaGapCm,
+                      Number(nextMetrics.maxGapCm.toFixed(2))
+                    ),
                   };
                 })
               }
@@ -1934,17 +1981,28 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               subLabel={`${bolaMetrics.gapPx} px`}
               onChange={(val) =>
                 onChangeConfig((prev) => {
-                  const sizePx = Math.round(prev.bolaSizeCm * PPCM);
-                  const maxGapCm = Math.max(0, (SHEET_PORTRAIT_H - 2 * sizePx) / PPCM);
+                  const m = computeBolaNatalMetrics(
+                    prev.bolaSizeCm,
+                    val,
+                    prev.bolaScalePercent
+                  );
                   return {
                     ...prev,
-                    bolaGapCm: Math.max(0, Math.min(maxGapCm, val)),
+                    bolaGapCm: Math.max(0, Math.min(m.maxGapCm, val)),
                   };
                 })
               }
             />
 
             <div className="rounded-lg bg-[#0B0D10] border border-[#232832] px-3 py-2 text-[11px] font-mono tabular-nums text-zinc-400 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span>Saída calibrada</span>
+                <span className="text-amber-300 font-semibold">
+                  {String(Number(config.bolaSizeCm.toFixed(2))).replace('.', ',')} cm ·{' '}
+                  {String(Number(bolaMetrics.scalePercent.toFixed(1))).replace('.', ',')}% →{' '}
+                  {bolaMetrics.sizePx}×{bolaMetrics.sizePx} px
+                </span>
+              </div>
               <div className="flex items-center justify-between">
                 <span>Centralização X</span>
                 <span className="text-zinc-200">

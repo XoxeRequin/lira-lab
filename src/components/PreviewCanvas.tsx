@@ -63,7 +63,11 @@ const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
     const isLandscape = !isBolaNatal && baseConfig.orientation === 'landscape';
     const dims = getSheetDimensions(mode, baseConfig.orientation);
     const bolaMetrics = isBolaNatal
-      ? computeBolaNatalMetrics(baseConfig.bolaSizeCm, baseConfig.bolaGapCm)
+      ? computeBolaNatalMetrics(
+          baseConfig.bolaSizeCm,
+          baseConfig.bolaGapCm,
+          baseConfig.bolaScalePercent
+        )
       : null;
 
     useEffect(() => {
@@ -278,7 +282,7 @@ const PolaroidBulkCard: React.FC<PolaroidBulkCardProps> = React.memo(
         <div className="flex items-center justify-between gap-2 pt-0.5">
           <span className="text-[11px] text-zinc-400 truncate">
             {isBolaNatal
-              ? `2 bolas Ø ${baseConfig.bolaSizeCm.toFixed(2).replace('.', ',')} cm`
+              ? `2 bolas Ø ${String(Number(baseConfig.bolaSizeCm.toFixed(2))).replace('.', ',')} cm${bolaMetrics ? ` · ${bolaMetrics.sizePx}px` : ''}`
               : item.caption.trim()
                 ? item.caption.trim().replace(/\s+/g, ' ')
                 : 'Sem legenda'}
@@ -584,7 +588,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const canvasW = dims.w;
   const canvasH = dims.h;
   const bolaMetrics = isBolaNatal
-    ? computeBolaNatalMetrics(config.bolaSizeCm, config.bolaGapCm)
+    ? computeBolaNatalMetrics(
+        config.bolaSizeCm,
+        config.bolaGapCm,
+        config.bolaScalePercent
+      )
     : null;
   const clienteGeom = isClienteMode
     ? computeSheetGeometry({ ...config, orientation: 'portrait' }, '3x4_cliente')

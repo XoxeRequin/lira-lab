@@ -25,6 +25,9 @@ export const BOLA_NATAL_DEFAULT_SIZE_CM = 6.5; // 1950 px @ 300 ppcm
 export const BOLA_NATAL_DEFAULT_GAP_CM = 0.5;  // 150 px @ 300 ppcm
 export const BOLA_NATAL_MIN_SIZE_CM = 4.0;
 export const BOLA_NATAL_MAX_SIZE_CM = 7.4;
+export const BOLA_NATAL_DEFAULT_SCALE_PERCENT = 98;
+export const BOLA_NATAL_MIN_SCALE_PERCENT = 85;
+export const BOLA_NATAL_MAX_SCALE_PERCENT = 110;
 
 export const SVG_VIEWBOX_W = 283.46;
 export const SVG_VIEWBOX_H = 425.2;
@@ -119,6 +122,7 @@ export const STORAGE_KEYS = {
   CALENDAR_DATA_URL: 'lira_lab_calendar_2027_v1',
   CALENDAR_NAME: 'lira_lab_calendar_name_v1',
   LEGACY_PRESET_3X4: 'lira_lab_preset_config_v1',
+  BOLA_NATAL_SCALE_PERCENT: 'lira_lab_bola_natal_scale_percent_v1',
   presetForMode: (mode: EditorMode) => `lira_lab_preset_${mode}_v1`,
 } as const;
 
@@ -164,6 +168,7 @@ export interface LayoutConfig {
   // Bola de Natal 10x15 settings — used only in 'bola_natal'
   bolaSizeCm: number;
   bolaGapCm: number;
+  bolaScalePercent: number;
 
   // 3x4 (enviado pelo cliente) settings — used only in '3x4_cliente'
   clienteChaveiroMode: boolean;
@@ -241,6 +246,7 @@ export const SVG_DEFAULT_CONFIG: LayoutConfig = {
 
   bolaSizeCm: BOLA_NATAL_DEFAULT_SIZE_CM,
   bolaGapCm: BOLA_NATAL_DEFAULT_GAP_CM,
+  bolaScalePercent: BOLA_NATAL_DEFAULT_SCALE_PERCENT,
 
   clienteChaveiroMode: false,
   clienteSwapCounts: false,
@@ -291,6 +297,7 @@ export const SVG_DEFAULT_BOLA_NATAL_CONFIG: LayoutConfig = {
   cutLinesMode: 'preview',
   bolaSizeCm: BOLA_NATAL_DEFAULT_SIZE_CM,
   bolaGapCm: BOLA_NATAL_DEFAULT_GAP_CM,
+  bolaScalePercent: BOLA_NATAL_DEFAULT_SCALE_PERCENT,
 };
 
 export const SVG_DEFAULT_3X4_CLIENTE_CONFIG: LayoutConfig = {

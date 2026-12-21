@@ -1,6 +1,9 @@
 import JSZip from 'jszip';
 import {
+  BOLA_NATAL_DEFAULT_SCALE_PERCENT,
+  BOLA_NATAL_MAX_SCALE_PERCENT,
   BOLA_NATAL_MAX_SIZE_CM,
+  BOLA_NATAL_MIN_SCALE_PERCENT,
   BOLA_NATAL_MIN_SIZE_CM,
   ChaveiroBulkItem,
   EditorMode,
@@ -35,6 +38,8 @@ export interface ComputedSheetGeometry {
 }
 
 export interface BolaNatalMetrics {
+  nominalSizePx: number;
+  scalePercent: number;
   sizePx: number;
   sizeCm: number;
   gapPx: number;
@@ -50,13 +55,28 @@ export interface BolaNatalMetrics {
 
 export function computeBolaNatalMetrics(
   rawSizeCm: number,
-  rawGapCm: number
+  rawGapCm: number,
+  rawScalePercent: number = BOLA_NATAL_DEFAULT_SCALE_PERCENT
 ): BolaNatalMetrics {
   const safeSizeCm = Math.max(
     BOLA_NATAL_MIN_SIZE_CM,
     Math.min(BOLA_NATAL_MAX_SIZE_CM, Number.isFinite(rawSizeCm) ? rawSizeCm : 6.5)
   );
-  const sizePx = Math.round(safeSizeCm * PPCM);
+  const scalePercent = Math.max(
+    BOLA_NATAL_MIN_SCALE_PERCENT,
+    Math.min(
+      BOLA_NATAL_MAX_SCALE_PERCENT,
+      Number.isFinite(rawScalePercent) ? rawScalePercent : BOLA_NATAL_DEFAULT_SCALE_PERCENT
+    )
+  );
+  const nominalSizePx = safeSizeCm * PPCM;
+  const sizePx = Math.max(
+    300,
+    Math.min(
+      Math.floor(SHEET_PORTRAIT_H / 2),
+      Math.round(nominalSizePx * (scalePercent / 100))
+    )
+  );
   const maxGapPx = Math.max(0, SHEET_PORTRAIT_H - 2 * sizePx);
   const rawGapPx = Math.round((Number.isFinite(rawGapCm) ? rawGapCm : 0) * PPCM);
   const gapPx = Math.max(0, Math.min(maxGapPx, rawGapPx));
@@ -65,6 +85,8 @@ export function computeBolaNatalMetrics(
   const y2 = y1 + sizePx + gapPx;
 
   return {
+    nominalSizePx,
+    scalePercent,
     sizePx,
     sizeCm: sizePx / PPCM,
     gapPx,
@@ -99,7 +121,11 @@ export function computeSheetGeometry(
   }
 
   if (mode === 'bola_natal') {
-    const m = computeBolaNatalMetrics(config.bolaSizeCm, config.bolaGapCm);
+    const m = computeBolaNatalMetrics(
+      config.bolaSizeCm,
+      config.bolaGapCm,
+      config.bolaScalePercent
+    );
     return {
       photoRects: [
         { x: m.x, y: m.y1, w: m.sizePx, h: m.sizePx },
@@ -651,7 +677,7 @@ export function renderSheetToCanvas(
       ctx.font = '500 36px "JetBrains Mono", monospace';
       ctx.fillText(
         isBolaNatal
-          ? `Ø ${(rect.w / PPCM).toFixed(2).replace('.', ',')} cm · ${rect.w} px`
+          ? `Ø ${String(Number(config.bolaSizeCm.toFixed(2))).replace('.', ',')} cm · ${rect.w} px`
           : `${rect.w} × ${rect.h} px`,
         rect.x + rect.w / 2,
         rect.y + rect.h / 2 + 30

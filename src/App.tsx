@@ -4,6 +4,9 @@ import { PolaroidCropModal } from './components/PolaroidCropModal';
 import { LastExportInfo, PreviewCanvas } from './components/PreviewCanvas';
 import { SidebarControls } from './components/SidebarControls';
 import {
+  BOLA_NATAL_DEFAULT_SCALE_PERCENT,
+  BOLA_NATAL_MAX_SCALE_PERCENT,
+  BOLA_NATAL_MIN_SCALE_PERCENT,
   ChaveiroBulkItem,
   ChaveiroPhotoSlot,
   DEFAULT_CALENDAR_ASSET_URL,
@@ -143,6 +146,7 @@ function generateCropThumbDataUrl(src: HTMLCanvasElement, maxSize = 220): string
 
 function readStoredConfigForMode(mode: EditorMode): LayoutConfig {
   const defaults = getDefaultConfigForMode(mode);
+  let merged = defaults;
   try {
     const raw =
       localStorage.getItem(STORAGE_KEYS.presetForMode(mode)) ??
@@ -150,12 +154,31 @@ function readStoredConfigForMode(mode: EditorMode): LayoutConfig {
         ? localStorage.getItem(STORAGE_KEYS.LEGACY_PRESET_3X4)
         : null);
     if (raw) {
-      return { ...defaults, ...JSON.parse(raw) };
+      merged = { ...defaults, ...JSON.parse(raw) };
     }
   } catch {
     // Ignore malformed stored preset
   }
-  return defaults;
+  if (mode === 'bola_natal') {
+    try {
+      const savedScale = localStorage.getItem(STORAGE_KEYS.BOLA_NATAL_SCALE_PERCENT);
+      if (savedScale !== null) {
+        const parsed = parseFloat(savedScale);
+        if (Number.isFinite(parsed)) {
+          merged = {
+            ...merged,
+            bolaScalePercent: Math.max(
+              BOLA_NATAL_MIN_SCALE_PERCENT,
+              Math.min(BOLA_NATAL_MAX_SCALE_PERCENT, parsed)
+            ),
+          };
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return merged;
 }
 
 function readAllInitialConfigs(): Record<EditorMode, LayoutConfig> {
@@ -180,10 +203,27 @@ export default function App() {
 
   const handleChangeConfig = useCallback(
     (updater: (prev: LayoutConfig) => LayoutConfig) => {
-      setConfigsByMode((prevAll) => ({
-        ...prevAll,
-        [mode]: updater(prevAll[mode]),
-      }));
+      setConfigsByMode((prevAll) => {
+        const prevModeConfig = prevAll[mode];
+        const nextModeConfig = updater(prevModeConfig);
+        if (
+          mode === 'bola_natal' &&
+          nextModeConfig.bolaScalePercent !== prevModeConfig.bolaScalePercent
+        ) {
+          try {
+            localStorage.setItem(
+              STORAGE_KEYS.BOLA_NATAL_SCALE_PERCENT,
+              String(nextModeConfig.bolaScalePercent)
+            );
+          } catch {
+            // Ignore storage access errors
+          }
+        }
+        return {
+          ...prevAll,
+          [mode]: nextModeConfig,
+        };
+      });
     },
     [mode]
   );
@@ -1256,6 +1296,12 @@ export default function App() {
         setConfigsByMode((prevAll) => ({ ...prevAll, polaroid: configToSave }));
       }
       localStorage.setItem(STORAGE_KEYS.presetForMode(mode), JSON.stringify(configToSave));
+      if (mode === 'bola_natal') {
+        localStorage.setItem(
+          STORAGE_KEYS.BOLA_NATAL_SCALE_PERCENT,
+          String(configToSave.bolaScalePercent)
+        );
+      }
       const item = EDITOR_MODES.find((m) => m.id === mode);
       showToast(`Padrão salvo para o modo ${item?.shortLabel || mode}.`);
     } catch {
@@ -1265,6 +1311,16 @@ export default function App() {
 
   const handleRestoreSvgDefaults = useCallback(() => {
     const base = getDefaultConfigForMode(mode);
+    if (mode === 'bola_natal') {
+      try {
+        localStorage.setItem(
+          STORAGE_KEYS.BOLA_NATAL_SCALE_PERCENT,
+          String(BOLA_NATAL_DEFAULT_SCALE_PERCENT)
+        );
+      } catch {
+        // Ignore storage access errors
+      }
+    }
     setConfigsByMode((prevAll) => {
       const cur = prevAll[mode];
       return {
