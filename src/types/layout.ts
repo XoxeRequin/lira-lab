@@ -294,7 +294,7 @@ export const SVG_DEFAULT_BOLA_NATAL_CONFIG: LayoutConfig = {
   gridGapHMm: 0,
   gridGapVMm: 0,
   showMiniPhoto: false,
-  cutLinesMode: 'preview',
+  cutLinesMode: 'both',
   bolaSizeCm: BOLA_NATAL_DEFAULT_SIZE_CM,
   bolaGapCm: BOLA_NATAL_DEFAULT_GAP_CM,
   bolaScalePercent: BOLA_NATAL_DEFAULT_SCALE_PERCENT,
@@ -308,7 +308,7 @@ export const SVG_DEFAULT_3X4_CLIENTE_CONFIG: LayoutConfig = {
   gridGapHMm: 10 / PPMM, // 0.33 mm -> 10 px
   gridGapVMm: 8 / PPMM,  // 0.27 mm -> 8 px
   showMiniPhoto: false,
-  cutLinesMode: 'preview',
+  cutLinesMode: 'both',
   clienteChaveiroMode: false,
   clienteSwapCounts: false,
 };
