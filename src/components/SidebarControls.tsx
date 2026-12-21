@@ -28,6 +28,10 @@ import {
   BOLA_NATAL_MIN_SIZE_CM,
   BOLA_NATAL_PRESET_CMS,
   ChaveiroBulkItem,
+  CUSTOM_DEFAULT_SCALE_PERCENT,
+  CUSTOM_MAX_SCALE_PERCENT,
+  CUSTOM_MIN_SCALE_PERCENT,
+  CUSTOM_SHEET_SIZES,
   CutLinesMode,
   EditorMode,
   getModeGridSpec,
@@ -45,7 +49,12 @@ import {
   SHEET_POLAROID_W,
   SHEET_PORTRAIT_H,
 } from '../types/layout';
-import { computeBolaNatalMetrics, computeSheetGeometry } from '../utils/canvasRenderer';
+import {
+  computeBolaNatalMetrics,
+  computeCustomLayoutMetrics,
+  computeSheetGeometry,
+  normalizeCustomConfig,
+} from '../utils/canvasRenderer';
 import { ensureGoogleFontLoaded } from '../utils/googleFonts';
 
 interface SidebarControlsProps {
@@ -75,6 +84,7 @@ interface SidebarControlsProps {
   clienteBCroppedPreviewUrl?: string | null;
   clienteBDimensions?: { w: number; h: number } | null;
   onOpenClienteCrop?: (slot: 'A' | 'B') => void;
+  onOpenCustomCrop?: () => void;
   onSelectClienteBFile?: (file: File) => void;
   onClearClienteB?: () => void;
   chaveiroBulkItems?: ChaveiroBulkItem[];
@@ -221,6 +231,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   clienteBCroppedPreviewUrl = null,
   clienteBDimensions = null,
   onOpenClienteCrop,
+  onOpenCustomCrop,
   onSelectClienteBFile,
   onClearClienteB,
   chaveiroBulkItems = [],
@@ -244,6 +255,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const isPolaroid = mode === 'polaroid';
   const isBolaNatal = mode === 'bola_natal';
   const isClienteMode = mode === '3x4_cliente';
+  const isCustom = mode === 'custom';
   const isChaveiroMode = isClienteMode && config.clienteChaveiroMode;
   const isFixedPortraitMode = isBolaNatal || isClienteMode;
   const isSquareCropMode = isPolaroid || isBolaNatal;
@@ -268,7 +280,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     selectedChaveiroIndex >= 0 ? chaveiroBulkItems[selectedChaveiroIndex] : null;
 
   const spec = getModeGridSpec(mode);
-  const dims = getSheetDimensions(mode, config.orientation);
+  const dims = getSheetDimensions(mode, config.orientation, config.customSheetId);
   const totalPhotos = spec.cols * spec.rows;
   const bolaMetrics = isBolaNatal
     ? computeBolaNatalMetrics(
@@ -281,6 +293,9 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     ? computeSheetGeometry({ ...config, orientation: 'portrait' }, '3x4_cliente')
     : null;
   const clienteFirstRect = clienteGeom?.photoRects[0] ?? null;
+  const customMetrics = isCustom ? computeCustomLayoutMetrics(config) : null;
+  const customGeom = isCustom ? computeSheetGeometry(config, 'custom') : null;
+  const customFirstRect = customGeom?.photoRects[0] ?? null;
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     files: true,
@@ -441,7 +456,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     : photoDimensions;
   const activeThumbUrl = isSquareCropMode
     ? singleSquareItem?.croppedPreviewUrl || singleSquareItem?.objectUrl || null
-    : isClienteMode
+    : isClienteMode || isCustom
       ? polaroidCroppedPreviewUrl || photoPreviewUrl
       : photoPreviewUrl;
   const activeBThumbUrl = clienteBCroppedPreviewUrl || clienteBPreviewUrl;
@@ -570,13 +585,15 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                     : `Foto A (${config.clienteSwapCounts ? '4' : '5'} cópias · 3×4)`
                   : isClienteMode
                     ? 'Foto do Cliente (Recorte 3:4)'
-                    : isSquareCropMode
-                      ? isBulkMode
-                        ? `Lote ${spec.labelShort} (${polaroidBulkItems.length} fotos)`
-                        : singleSquareItem
-                          ? `Foto ${spec.labelShort} (Recorte 1:1)`
-                          : `Foto ${spec.labelShort} (Recorte 1:1 ou Lote)`
-                      : `Foto ${spec.labelShort} do Cliente`}
+                    : isCustom
+                      ? 'Foto Personalizada (Recorte proporcional)'
+                      : isSquareCropMode
+                        ? isBulkMode
+                          ? `Lote ${spec.labelShort} (${polaroidBulkItems.length} fotos)`
+                          : singleSquareItem
+                            ? `Foto ${spec.labelShort} (Recorte 1:1)`
+                            : `Foto ${spec.labelShort} (Recorte 1:1 ou Lote)`
+                        : `Foto ${spec.labelShort} do Cliente`}
             </span>
             {!activeThumbUrl && !isBulkMode && !isChaveiroBulk && (
               <button
@@ -1156,19 +1173,38 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                     <p className="text-xs font-medium text-zinc-200">
                       {isSquareCropMode
                         ? 'Envie 1 foto (recorte 1:1) ou várias (Lote)'
-                        : `Arraste a foto ${spec.labelShort} ou clique aqui`}
+                        : isCustom
+                          ? 'Envie 1 foto (recorte proporcional)'
+                          : `Arraste a foto ${spec.labelShort} ou clique aqui`}
                     </p>
                     <p className="text-[11px] text-zinc-500 mt-0.5">
                       {isCalMode
                         ? 'Preenche as 6 fotos + mini-foto (JPG, PNG, WebP)'
-                        : isSquareCropMode
-                          ? `1 foto abre recorte 1:1 · 2+ fotos ativam Lote ${spec.labelShort} (.ZIP)`
-                          : `Preenche as ${totalPhotos} posições ${spec.labelShort} (JPG, PNG, WebP)`}
+                        : isCustom && customMetrics
+                          ? `Replica ${customMetrics.cols}×${customMetrics.rows} (${customMetrics.cols * customMetrics.rows} fotos) · JPG, PNG, WebP`
+                          : isSquareCropMode
+                            ? `1 foto abre recorte 1:1 · 2+ fotos ativam Lote ${spec.labelShort} (.ZIP)`
+                            : `Preenche as ${totalPhotos} posições ${spec.labelShort} (JPG, PNG, WebP)`}
                     </p>
                   </div>
                 </div>
               )}
             </div>
+          )}
+
+          {isCustom && photoPreviewUrl && (
+            <button
+              type="button"
+              onClick={() => onOpenCustomCrop?.()}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border-amber-500/35"
+            >
+              <Crop className="w-3.5 h-3.5" />
+              <span>
+                Recortar Foto (
+                {String(Number(config.customPhotoWCm.toFixed(2))).replace('.', ',')}×
+                {String(Number(config.customPhotoHCm.toFixed(2))).replace('.', ',')} cm)
+              </span>
+            </button>
           )}
 
           {isClienteMode && !isChaveiroBulk && photoPreviewUrl && (
@@ -1449,7 +1485,9 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 ? 'Guia modelo 3x4.svg (somente preview)'
                 : isPolaroid
                   ? 'Guia SVG Polaroid 9×12 (somente preview)'
-                  : `Guia SVG ${spec.labelShort} (somente preview)`
+                  : isCustom
+                    ? `Guia da Grade ${dims.cmLabel} (somente preview)`
+                    : `Guia SVG ${spec.labelShort} (somente preview)`
             }
             unit="%"
             value={config.guideOpacity}
@@ -1813,11 +1851,13 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             ? 'Grade das 6 Fotos 3×4'
             : isClienteMode
               ? 'Grade das 9 Fotos 3×4 (10×15)'
-              : isPolaroid
-                ? 'Enquadramento 9×12 (EZ Controller)'
-                : isBolaNatal
-                  ? 'Tamanho & Espaçamento (10×15)'
-                  : `Grade das 4 Fotos ${spec.labelShort}`
+              : isCustom
+                ? 'Montagem Personalizada (300 ppcm)'
+                : isPolaroid
+                  ? 'Enquadramento 9×12 (EZ Controller)'
+                  : isBolaNatal
+                    ? 'Tamanho & Espaçamento (10×15)'
+                    : `Grade das 4 Fotos ${spec.labelShort}`
         }
         icon={<Grid3X3 className="w-4 h-4" />}
         isOpen={openSections.grid}
@@ -2096,6 +2136,331 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               <AlignCenter className="w-3.5 h-3.5 text-amber-400" />
               <span>Centralizar na folha</span>
             </button>
+          </>
+        ) : isCustom && customMetrics ? (
+          <>
+            {/* Sheet size presets */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-zinc-300">
+                  Tamanho da folha (300 ppcm)
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                  {dims.w}×{dims.h} px
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {CUSTOM_SHEET_SIZES.map((sheet) => {
+                  const active = config.customSheetId === sheet.id;
+                  return (
+                    <button
+                      key={sheet.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig((prev) =>
+                          normalizeCustomConfig({
+                            ...prev,
+                            customSheetId: sheet.id,
+                          })
+                        )
+                      }
+                      className={`px-2 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer font-mono tabular-nums ${
+                        active
+                          ? 'bg-amber-500 text-zinc-950 border-amber-400 font-bold'
+                          : 'bg-[#0E1116] text-zinc-200 border-[#262C37] hover:border-zinc-500 font-medium'
+                      }`}
+                    >
+                      {sheet.wCm}×{sheet.hCm}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Orientation toggle */}
+            <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B0D10] border border-[#232832] rounded-lg">
+              {(
+                [
+                  ['portrait', `Retrato ${dims.portraitCmLabel}`],
+                  ['landscape', `Paisagem ${dims.landscapeCmLabel}`],
+                ] as [Orientation, string][]
+              ).map(([ori, label]) => (
+                <button
+                  key={ori}
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) =>
+                      normalizeCustomConfig({
+                        ...prev,
+                        orientation: ori,
+                      })
+                    )
+                  }
+                  className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                    config.orientation === ori
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Photo dimensions */}
+            <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+              <label className="flex items-center justify-between gap-2 text-xs text-zinc-200 cursor-pointer">
+                <span>Travar proporção da foto</span>
+                <input
+                  type="checkbox"
+                  checked={config.customKeepAspect}
+                  onChange={(e) =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      customKeepAspect: e.target.checked,
+                      customAspectRatio:
+                        e.target.checked && prev.customPhotoHCm > 0
+                          ? prev.customPhotoWCm / prev.customPhotoHCm
+                          : prev.customAspectRatio,
+                    }))
+                  }
+                  className="w-4 h-4 accent-amber-500 rounded cursor-pointer"
+                />
+              </label>
+
+              <NumericSliderRow
+                label="Largura da foto"
+                unit="cm"
+                value={customMetrics.nominalPhotoWCm}
+                min={0.5}
+                max={Number((customMetrics.sheetW / (PPCM * (customMetrics.scalePercent / 100))).toFixed(2))}
+                step={0.05}
+                decimals={2}
+                subLabel={`${customMetrics.photoWPx} px`}
+                onChange={(newW) =>
+                  onChangeConfig((prev) => {
+                    const safeW = Math.max(0.5, newW);
+                    const ratio =
+                      prev.customAspectRatio > 0
+                        ? prev.customAspectRatio
+                        : prev.customPhotoWCm / Math.max(0.5, prev.customPhotoHCm);
+                    const nextH = prev.customKeepAspect
+                      ? Number((safeW / ratio).toFixed(2))
+                      : prev.customPhotoHCm;
+                    return normalizeCustomConfig({
+                      ...prev,
+                      customPhotoWCm: safeW,
+                      customPhotoHCm: Math.max(0.5, nextH),
+                    });
+                  })
+                }
+              />
+
+              <NumericSliderRow
+                label="Altura da foto"
+                unit="cm"
+                value={customMetrics.nominalPhotoHCm}
+                min={0.5}
+                max={Number((customMetrics.sheetH / (PPCM * (customMetrics.scalePercent / 100))).toFixed(2))}
+                step={0.05}
+                decimals={2}
+                subLabel={`${customMetrics.photoHPx} px`}
+                onChange={(newH) =>
+                  onChangeConfig((prev) => {
+                    const safeH = Math.max(0.5, newH);
+                    const ratio =
+                      prev.customAspectRatio > 0
+                        ? prev.customAspectRatio
+                        : prev.customPhotoWCm / Math.max(0.5, prev.customPhotoHCm);
+                    const nextW = prev.customKeepAspect
+                      ? Number((safeH * ratio).toFixed(2))
+                      : prev.customPhotoWCm;
+                    return normalizeCustomConfig({
+                      ...prev,
+                      customPhotoWCm: Math.max(0.5, nextW),
+                      customPhotoHCm: safeH,
+                    });
+                  })
+                }
+              />
+            </div>
+
+            {/* Dynamic repetitions & spacing */}
+            <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+              <NumericSliderRow
+                label="Repetições na horizontal (colunas)"
+                unit="un"
+                value={customMetrics.cols}
+                min={1}
+                max={customMetrics.maxCols}
+                step={1}
+                decimals={0}
+                subLabel={`máx. ${customMetrics.maxCols}`}
+                onChange={(val) =>
+                  onChangeConfig((prev) =>
+                    normalizeCustomConfig({
+                      ...prev,
+                      customCols: Math.round(val),
+                    })
+                  )
+                }
+              />
+              <NumericSliderRow
+                label="Repetições na vertical (linhas)"
+                unit="un"
+                value={customMetrics.rows}
+                min={1}
+                max={customMetrics.maxRows}
+                step={1}
+                decimals={0}
+                subLabel={`máx. ${customMetrics.maxRows}`}
+                onChange={(val) =>
+                  onChangeConfig((prev) =>
+                    normalizeCustomConfig({
+                      ...prev,
+                      customRows: Math.round(val),
+                    })
+                  )
+                }
+              />
+              <NumericSliderRow
+                label="Espaçamento horizontal"
+                unit="cm"
+                value={customMetrics.gapXCm}
+                min={0}
+                max={Math.max(0.05, Number(customMetrics.maxGapXCm.toFixed(2)))}
+                step={0.05}
+                decimals={2}
+                subLabel={`${customMetrics.gapXPx} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) =>
+                    normalizeCustomConfig({
+                      ...prev,
+                      customGapXCm: Math.max(0, val),
+                    })
+                  )
+                }
+              />
+              <NumericSliderRow
+                label="Espaçamento vertical"
+                unit="cm"
+                value={customMetrics.gapYCm}
+                min={0}
+                max={Math.max(0.05, Number(customMetrics.maxGapYCm.toFixed(2)))}
+                step={0.05}
+                decimals={2}
+                subLabel={`${customMetrics.gapYPx} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) =>
+                    normalizeCustomConfig({
+                      ...prev,
+                      customGapYCm: Math.max(0, val),
+                    })
+                  )
+                }
+              />
+            </div>
+
+            {/* Calibration */}
+            <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+              <NumericSliderRow
+                label="Calibração / Escala de Impressão"
+                unit="%"
+                value={customMetrics.scalePercent}
+                min={CUSTOM_MIN_SCALE_PERCENT}
+                max={CUSTOM_MAX_SCALE_PERCENT}
+                step={0.5}
+                decimals={1}
+                subLabel={`padrão ${CUSTOM_DEFAULT_SCALE_PERCENT}%`}
+                onChange={(val) =>
+                  onChangeConfig((prev) =>
+                    normalizeCustomConfig({
+                      ...prev,
+                      customScalePercent: Math.max(
+                        CUSTOM_MIN_SCALE_PERCENT,
+                        Math.min(CUSTOM_MAX_SCALE_PERCENT, Number(val.toFixed(1)))
+                      ),
+                    })
+                  )
+                }
+              />
+            </div>
+
+            {/* Optional X/Y offsets */}
+            <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+              <NumericSliderRow
+                label="Deslocamento X da grade"
+                unit="mm"
+                value={config.gridOffsetXMm}
+                min={-25}
+                max={25}
+                step={0.5}
+                decimals={1}
+                subLabel={customFirstRect ? `x=${Math.round(customFirstRect.x)} px` : undefined}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({ ...prev, gridOffsetXMm: val }))
+                }
+              />
+              <NumericSliderRow
+                label="Deslocamento Y da grade"
+                unit="mm"
+                value={config.gridOffsetYMm}
+                min={-25}
+                max={25}
+                step={0.5}
+                decimals={1}
+                subLabel={customFirstRect ? `y=${Math.round(customFirstRect.y)} px` : undefined}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({ ...prev, gridOffsetYMm: val }))
+                }
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    gridOffsetXMm: 0,
+                    gridOffsetYMm: 0,
+                  }))
+                }
+                className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-zinc-100 bg-[#1A1F28] hover:bg-[#232A36] border border-[#2F3746] rounded-lg transition-colors cursor-pointer"
+              >
+                <AlignCenter className="w-3.5 h-3.5 text-amber-400" />
+                <span>Centralizar na folha</span>
+              </button>
+            </div>
+
+            {/* Readout box */}
+            <div className="rounded-lg bg-[#0B0D10] border border-[#232832] px-3 py-2 text-[11px] font-mono tabular-nums text-zinc-400 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span>Saída calibrada</span>
+                <span className="text-amber-300 font-semibold">
+                  {String(Number(customMetrics.nominalPhotoWCm.toFixed(2))).replace('.', ',')}×
+                  {String(Number(customMetrics.nominalPhotoHCm.toFixed(2))).replace('.', ',')} cm ·{' '}
+                  {String(Number(customMetrics.scalePercent.toFixed(1))).replace('.', ',')}% →{' '}
+                  {customMetrics.photoWPx}×{customMetrics.photoHPx} px
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Grade na folha</span>
+                <span className="text-zinc-200">
+                  {customMetrics.cols}×{customMetrics.rows} ({customMetrics.cols * customMetrics.rows}{' '}
+                  {customMetrics.cols * customMetrics.rows === 1 ? 'foto' : 'fotos'})
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Margens laterais (X)</span>
+                <span className="text-emerald-400">
+                  {customMetrics.marginXCm.toFixed(2).replace('.', ',')} cm cada
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Margens topo/base (Y)</span>
+                <span className="text-emerald-400">
+                  {customMetrics.marginYCm.toFixed(2).replace('.', ',')} cm cada
+                </span>
+              </div>
+            </div>
           </>
         ) : (
           <>

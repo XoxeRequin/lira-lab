@@ -28,6 +28,7 @@ import {
   buildBulkItemLayoutConfig,
   clientToSheetCoords,
   computeBolaNatalMetrics,
+  computeCustomLayoutMetrics,
   computeSheetGeometry,
   formatBytes,
   renderSheetToCanvas,
@@ -515,6 +516,8 @@ interface PreviewCanvasProps {
   onOpenChaveiroBulkCrop?: (id: string, slot: 'A' | 'B') => void;
   onAddChaveiroSheet?: () => void;
   onOpenClienteCrop?: (slot: 'A' | 'B') => void;
+  customCropTransform?: { zoom: number; offset: { x: number; y: number } } | null;
+  onOpenCustomCrop?: () => void;
   bulkExportProgress?: PolaroidBulkExportProgress | null;
   onSelectPhotoFile: (file: File) => void;
   onSelectPhotoFiles?: (files: File[]) => void;
@@ -544,6 +547,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   onOpenChaveiroBulkCrop,
   onAddChaveiroSheet,
   onOpenClienteCrop,
+  customCropTransform = null,
+  onOpenCustomCrop,
   bulkExportProgress = null,
   onSelectPhotoFile,
   onSelectPhotoFiles,
@@ -569,6 +574,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const isPolaroid = mode === 'polaroid';
   const isBolaNatal = mode === 'bola_natal';
   const isClienteMode = mode === '3x4_cliente';
+  const isCustom = mode === 'custom';
   const isChaveiroMode = isClienteMode && config.clienteChaveiroMode;
   const isFixedPortraitMode = isBolaNatal || isClienteMode;
   const isSquareCropMode = isPolaroid || isBolaNatal;
@@ -584,7 +590,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     ? singleSquareItem?.sourceImg ?? null
     : photoImg;
   const spec = getModeGridSpec(mode);
-  const dims = getSheetDimensions(mode, config.orientation);
+  const dims = getSheetDimensions(mode, config.orientation, config.customSheetId);
   const canvasW = dims.w;
   const canvasH = dims.h;
   const bolaMetrics = isBolaNatal
@@ -597,6 +603,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const clienteGeom = isClienteMode
     ? computeSheetGeometry({ ...config, orientation: 'portrait' }, '3x4_cliente')
     : null;
+  const customMetrics = isCustom ? computeCustomLayoutMetrics(config) : null;
+  const customGeom = isCustom ? computeSheetGeometry(config, 'custom') : null;
 
   const selectedBulkIndex = isChaveiroBulk
     ? chaveiroBulkItems.findIndex((it) => it.id === selectedChaveiroBulkId)
@@ -651,18 +659,21 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
         mode,
         config: effectiveConfig,
         photoImg: effectiveSinglePhotoImg,
-        polaroidCroppedImg: isSquareCropMode ? null : polaroidCroppedImg,
-        polaroidCropTransform: singleSquareItem
-          ? {
-              zoom: singleSquareItem.cropZoom,
-              offset: singleSquareItem.cropOffset,
-            }
-          : null,
+        polaroidCroppedImg: isSquareCropMode || isCustom ? null : polaroidCroppedImg,
+        polaroidCropTransform: isCustom
+          ? customCropTransform
+          : singleSquareItem
+            ? {
+                zoom: singleSquareItem.cropZoom,
+                offset: singleSquareItem.cropOffset,
+              }
+            : null,
         clientePhotoBImg,
         clientePhotoBCroppedImg,
         clienteSwapCounts: config.clienteSwapCounts,
         calendarImg,
         isExport: false,
+        renderScale: isCustom ? Math.min(1, 2400 / Math.max(canvasW, canvasH)) : 1,
         isDraggingMini,
         isHoveringMini,
       });
@@ -678,11 +689,15 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     isFixedPortraitMode,
     isPolaroid,
     isSquareCropMode,
+    isCustom,
+    canvasW,
+    canvasH,
     mode,
     config,
     singleSquareItem,
     effectiveSinglePhotoImg,
     polaroidCroppedImg,
+    customCropTransform,
     clientePhotoBImg,
     clientePhotoBCroppedImg,
     calendarImg,
@@ -778,6 +793,19 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   // Compute CSS display sizing based on zoom mode (single-sheet preview)
   const getCanvasStyle = (): React.CSSProperties => {
     if (zoomMode === 'fit') {
+      if (isCustom) {
+        return isLandscape
+          ? {
+              width: 'min(100%, 880px)',
+              maxHeight: 'calc(100vh - 210px)',
+              aspectRatio: `${canvasW} / ${canvasH}`,
+            }
+          : {
+              height: 'min(calc(100vh - 210px), 780px)',
+              maxWidth: '100%',
+              aspectRatio: `${canvasW} / ${canvasH}`,
+            };
+      }
       if (isPolaroid) {
         return isLandscape
           ? { width: 'min(100%, 840px)', maxHeight: 'calc(100vh - 210px)', aspectRatio: '4 / 3' }
@@ -787,7 +815,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
         ? { width: 'min(100%, 880px)', maxHeight: 'calc(100vh - 210px)', aspectRatio: '3 / 2' }
         : { height: 'min(calc(100vh - 210px), 780px)', maxWidth: '100%', aspectRatio: '2 / 3' };
     }
-    const scale = zoomMode === '50' ? 0.22 : 0.42;
+    const baseScale = zoomMode === '50' ? 0.22 : 0.42;
+    const scale = isCustom ? baseScale * (4500 / Math.max(canvasW, canvasH)) : baseScale;
     return {
       width: `${Math.round(canvasW * scale)}px`,
       height: `${Math.round(canvasH * scale)}px`,
@@ -864,6 +893,21 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             >
               <Crop className="w-3.5 h-3.5" />
               <span>Recortar 1:1</span>
+            </button>
+          )}
+
+          {isCustom && photoImg && (
+            <button
+              type="button"
+              onClick={() => onOpenCustomCrop?.()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/12 hover:bg-amber-500/20 border border-amber-500/40 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Crop className="w-3.5 h-3.5" />
+              <span>
+                Recortar (
+                {String(Number(config.customPhotoWCm.toFixed(2))).replace('.', ',')}×
+                {String(Number(config.customPhotoHCm.toFixed(2))).replace('.', ',')})
+              </span>
             </button>
           )}
 
@@ -1093,11 +1137,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             {config.guideOpacity > 0 && (
               <svg
                 viewBox={
-                  isFixedPortraitMode
-                    ? `0 0 ${SHEET_PORTRAIT_W} ${SHEET_PORTRAIT_H}`
-                    : isLandscape
-                      ? `0 0 ${dims.svgViewBoxH} ${dims.svgViewBoxW}`
-                      : `0 0 ${dims.svgViewBoxW} ${dims.svgViewBoxH}`
+                  isCustom
+                    ? `0 0 ${canvasW} ${canvasH}`
+                    : isFixedPortraitMode
+                      ? `0 0 ${SHEET_PORTRAIT_W} ${SHEET_PORTRAIT_H}`
+                      : isLandscape
+                        ? `0 0 ${dims.svgViewBoxH} ${dims.svgViewBoxW}`
+                        : `0 0 ${dims.svgViewBoxW} ${dims.svgViewBoxH}`
                 }
                 className="absolute inset-0 w-full h-full pointer-events-none"
                 style={{ opacity: config.guideOpacity / 100 }}
@@ -1105,7 +1151,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
               >
                 <g
                   transform={
-                    isLandscape
+                    isLandscape && !isCustom
                       ? `translate(0, ${dims.svgViewBoxW}) rotate(-90)`
                       : undefined
                   }
@@ -1281,6 +1327,36 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                       })}
                     </>
                   )}
+                  {mode === 'custom' && customMetrics && customGeom && (
+                    <>
+                      <rect
+                        x="4"
+                        y="4"
+                        width={canvasW - 8}
+                        height={canvasH - 8}
+                        fill="none"
+                        stroke="#94A3B8"
+                        strokeWidth={Math.max(6, Math.round(Math.max(canvasW, canvasH) * 0.0015))}
+                      />
+                      {customGeom.photoRects.map((rect, ri) => {
+                        const strokeW = Math.max(5, Math.round(Math.max(canvasW, canvasH) * 0.0015));
+                        const dash = Math.max(20, Math.round(strokeW * 4.5));
+                        return (
+                          <rect
+                            key={ri}
+                            x={rect.x}
+                            y={rect.y}
+                            width={rect.w}
+                            height={rect.h}
+                            fill="rgba(6,182,212,0.12)"
+                            stroke="#06B6D4"
+                            strokeWidth={strokeW}
+                            strokeDasharray={`${dash} ${Math.round(dash * 0.6)}`}
+                          />
+                        );
+                      })}
+                    </>
+                  )}
                 </g>
               </svg>
             )}
@@ -1317,7 +1393,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                       : `Solte 1 foto para recorte único ou várias para Lote ${spec.labelShort}`
                   : isClienteMode
                     ? 'Solte a foto do cliente para recortar em 3:4'
-                    : `Solte a foto ${spec.labelShort} para preencher a folha`}
+                    : isCustom
+                      ? 'Solte 1 foto para abrir o recorte proporcional'
+                      : `Solte a foto ${spec.labelShort} para preencher a folha`}
             </p>
             <p className="text-xs text-zinc-400">
               {isCalMode
@@ -1326,11 +1404,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                   ? 'Use o botão + para adicionar mais folhas 10×15 (5 + 4) ao lote (.ZIP)'
                   : isClienteMode
                     ? 'Abre recorte 3:4 com travamento simétrico e replica 9 vezes (grade 3×3)'
-                    : isSquareCropMode
-                      ? polaroidBulkItems.length >= 1
-                        ? 'As fotos já carregadas serão preservadas · exportação automática em .ZIP (300 ppcm)'
-                        : '1 foto abre recorte 1:1 · 2+ fotos entram no modo Lote (.ZIP)'
-                      : `Preenchimento automático das ${spec.cols * spec.rows} posições ${spec.labelShort} na folha 10×15`}
+                    : isCustom && customMetrics
+                      ? `Replica ${customMetrics.cols}×${customMetrics.rows} (${customMetrics.cols * customMetrics.rows} fotos) em ${dims.cmLabel} a 300 ppcm`
+                      : isSquareCropMode
+                        ? polaroidBulkItems.length >= 1
+                          ? 'As fotos já carregadas serão preservadas · exportação automática em .ZIP (300 ppcm)'
+                          : '1 foto abre recorte 1:1 · 2+ fotos entram no modo Lote (.ZIP)'
+                        : `Preenchimento automático das ${spec.cols * spec.rows} posições ${spec.labelShort} na folha 10×15`}
             </p>
           </div>
         )}

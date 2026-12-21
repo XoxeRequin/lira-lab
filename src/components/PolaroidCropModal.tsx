@@ -8,6 +8,7 @@ interface PolaroidCropModalProps {
   fileName?: string | null;
   title?: string;
   aspectRatio?: { w: number; h: number };
+  aspectLabel?: string;
   initialZoom?: number;
   initialOffset?: { x: number; y: number };
   onCancel: () => void;
@@ -39,21 +40,30 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
   fileName,
   title = 'Recorte Quadrado 1:1 (Polaroid)',
   aspectRatio,
+  aspectLabel,
   initialZoom,
   initialOffset,
   onCancel,
   onConfirm,
 }) => {
-  const ratioW = aspectRatio?.w ?? 1;
-  const ratioH = aspectRatio?.h ?? 1;
-  const ratioLabel = ratioW === ratioH ? '1:1' : `${ratioW}:${ratioH}`;
-  const isPortraitRatio = ratioH > ratioW;
+  const ratioW = Math.max(0.1, aspectRatio?.w ?? 1);
+  const ratioH = Math.max(0.1, aspectRatio?.h ?? 1);
+  const ratioLabel =
+    aspectLabel ??
+    (Math.abs(ratioW - ratioH) < 0.001
+      ? '1:1'
+      : `${Number(ratioW.toFixed(2))}:${Number(ratioH.toFixed(2))}`);
 
-  // Preview canvas pixel box (logical px before DPR) and lossless print output size
-  const previewW = isPortraitRatio ? 300 : 380;
-  const previewH = Math.round(previewW * (ratioH / ratioW));
-  const outputW = ratioW === ratioH ? 2400 : 1800; // 1800×2400 = 2× of 900×1200 @ 300 ppcm
-  const outputH = Math.round(outputW * (ratioH / ratioW));
+  // Preview canvas pixel box bounded safely to fit modal for any aspect ratio
+  const maxPreviewW = 360;
+  const maxPreviewH = 340;
+  const previewScale = Math.min(maxPreviewW / ratioW, maxPreviewH / ratioH);
+  const previewW = Math.max(110, Math.round(ratioW * previewScale));
+  const previewH = Math.max(110, Math.round(ratioH * previewScale));
+  const maxOutputSide = 2400;
+  const outputScale = maxOutputSide / Math.max(ratioW, ratioH);
+  const outputW = Math.max(200, Math.round(ratioW * outputScale));
+  const outputH = Math.max(200, Math.round(ratioH * outputScale));
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef<{
@@ -293,7 +303,7 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
           <div
             className="relative w-full rounded-lg overflow-hidden ring-1 ring-white/15 shadow-lg bg-white"
             style={{
-              maxWidth: isPortraitRatio ? '285px' : '360px',
+              maxWidth: `${previewW}px`,
               aspectRatio: `${ratioW} / ${ratioH}`,
             }}
           >

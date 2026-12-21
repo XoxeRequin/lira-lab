@@ -29,6 +29,36 @@ export const BOLA_NATAL_DEFAULT_SCALE_PERCENT = 97;
 export const BOLA_NATAL_MIN_SCALE_PERCENT = 85;
 export const BOLA_NATAL_MAX_SCALE_PERCENT = 110;
 
+export type CustomSheetSizeId = '9x12' | '10x15' | '13x18' | '15x21' | '20x25' | '20x30';
+
+export interface CustomSheetSizeOption {
+  id: CustomSheetSizeId;
+  wCm: number;
+  hCm: number;
+  portraitW: number;
+  portraitH: number;
+  label: string;
+}
+
+export const CUSTOM_SHEET_SIZES: CustomSheetSizeOption[] = [
+  { id: '9x12', wCm: 9, hCm: 12, portraitW: 2700, portraitH: 3600, label: '9×12 cm' },
+  { id: '10x15', wCm: 10, hCm: 15, portraitW: 3000, portraitH: 4500, label: '10×15 cm' },
+  { id: '13x18', wCm: 13, hCm: 18, portraitW: 3900, portraitH: 5400, label: '13×18 cm' },
+  { id: '15x21', wCm: 15, hCm: 21, portraitW: 4500, portraitH: 6300, label: '15×21 cm' },
+  { id: '20x25', wCm: 20, hCm: 25, portraitW: 6000, portraitH: 7500, label: '20×25 cm' },
+  { id: '20x30', wCm: 20, hCm: 30, portraitW: 6000, portraitH: 9000, label: '20×30 cm' },
+];
+
+export const CUSTOM_DEFAULT_SHEET_ID: CustomSheetSizeId = '10x15';
+export const CUSTOM_DEFAULT_PHOTO_W_CM = 3;
+export const CUSTOM_DEFAULT_PHOTO_H_CM = 4;
+export const CUSTOM_DEFAULT_COLS = 3;
+export const CUSTOM_DEFAULT_ROWS = 3;
+export const CUSTOM_DEFAULT_GAP_CM = 0.2;
+export const CUSTOM_DEFAULT_SCALE_PERCENT = 97;
+export const CUSTOM_MIN_SCALE_PERCENT = 85;
+export const CUSTOM_MAX_SCALE_PERCENT = 110;
+
 export const SVG_VIEWBOX_W = 283.46;
 export const SVG_VIEWBOX_H = 425.2;
 
@@ -37,7 +67,7 @@ export const POLAROID_SVG_VIEWBOX_H = 340.16; // 12.00 cm in pt
 
 export const DEFAULT_CALENDAR_ASSET_URL = `${import.meta.env.BASE_URL}assets/aistudio/2027_f53459db.png`;
 
-export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid' | 'bola_natal' | '3x4_cliente';
+export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid' | 'bola_natal' | '3x4_cliente' | 'custom';
 
 export type PolaroidFontFamily = string;
 
@@ -116,6 +146,12 @@ export const EDITOR_MODES: {
     shortLabel: '3×4 Cliente',
     description: '9 fotos 3×4 cm (3×3) · recorte 3:4 e modo Chaveiro (5+4)',
   },
+  {
+    id: 'custom',
+    label: 'Montagem Personalizada',
+    shortLabel: 'Personalizada',
+    description: 'Folha livre (9×12 até 20×30), tamanho, repetições e calibração',
+  },
 ];
 
 export const STORAGE_KEYS = {
@@ -173,6 +209,18 @@ export interface LayoutConfig {
   // 3x4 (enviado pelo cliente) settings — used only in '3x4_cliente'
   clienteChaveiroMode: boolean;
   clienteSwapCounts: boolean; // false = A(5) + B(4), true = A(4) + B(5)
+
+  // Montagem Personalizada settings — used only in 'custom'
+  customSheetId: CustomSheetSizeId;
+  customPhotoWCm: number;
+  customPhotoHCm: number;
+  customKeepAspect: boolean;
+  customAspectRatio: number; // w / h locked when customKeepAspect is true
+  customCols: number;
+  customRows: number;
+  customGapXCm: number;
+  customGapYCm: number;
+  customScalePercent: number;
 }
 
 export interface ChaveiroPhotoSlot {
@@ -250,6 +298,17 @@ export const SVG_DEFAULT_CONFIG: LayoutConfig = {
 
   clienteChaveiroMode: false,
   clienteSwapCounts: false,
+
+  customSheetId: CUSTOM_DEFAULT_SHEET_ID,
+  customPhotoWCm: CUSTOM_DEFAULT_PHOTO_W_CM,
+  customPhotoHCm: CUSTOM_DEFAULT_PHOTO_H_CM,
+  customKeepAspect: false,
+  customAspectRatio: CUSTOM_DEFAULT_PHOTO_W_CM / CUSTOM_DEFAULT_PHOTO_H_CM,
+  customCols: CUSTOM_DEFAULT_COLS,
+  customRows: CUSTOM_DEFAULT_ROWS,
+  customGapXCm: CUSTOM_DEFAULT_GAP_CM,
+  customGapYCm: CUSTOM_DEFAULT_GAP_CM,
+  customScalePercent: CUSTOM_DEFAULT_SCALE_PERCENT,
 };
 
 export const SVG_DEFAULT_5X5_CONFIG: LayoutConfig = {
@@ -313,12 +372,34 @@ export const SVG_DEFAULT_3X4_CLIENTE_CONFIG: LayoutConfig = {
   clienteSwapCounts: false,
 };
 
+export const SVG_DEFAULT_CUSTOM_CONFIG: LayoutConfig = {
+  ...SVG_DEFAULT_CONFIG,
+  orientation: 'portrait',
+  gridOffsetXMm: 0,
+  gridOffsetYMm: 0,
+  gridGapHMm: 0,
+  gridGapVMm: 0,
+  showMiniPhoto: false,
+  cutLinesMode: 'preview',
+  customSheetId: CUSTOM_DEFAULT_SHEET_ID,
+  customPhotoWCm: CUSTOM_DEFAULT_PHOTO_W_CM,
+  customPhotoHCm: CUSTOM_DEFAULT_PHOTO_H_CM,
+  customKeepAspect: false,
+  customAspectRatio: CUSTOM_DEFAULT_PHOTO_W_CM / CUSTOM_DEFAULT_PHOTO_H_CM,
+  customCols: CUSTOM_DEFAULT_COLS,
+  customRows: CUSTOM_DEFAULT_ROWS,
+  customGapXCm: CUSTOM_DEFAULT_GAP_CM,
+  customGapYCm: CUSTOM_DEFAULT_GAP_CM,
+  customScalePercent: CUSTOM_DEFAULT_SCALE_PERCENT,
+};
+
 export function getDefaultConfigForMode(mode: EditorMode): LayoutConfig {
   if (mode === '5x5') return { ...SVG_DEFAULT_5X5_CONFIG };
   if (mode === '5x7') return { ...SVG_DEFAULT_5X7_CONFIG };
   if (mode === 'polaroid') return { ...SVG_DEFAULT_POLAROID_CONFIG };
   if (mode === 'bola_natal') return { ...SVG_DEFAULT_BOLA_NATAL_CONFIG };
   if (mode === '3x4_cliente') return { ...SVG_DEFAULT_3X4_CLIENTE_CONFIG };
+  if (mode === 'custom') return { ...SVG_DEFAULT_CUSTOM_CONFIG };
   return { ...SVG_DEFAULT_CONFIG };
 }
 
@@ -336,8 +417,28 @@ export interface SheetDimensions {
 
 export function getSheetDimensions(
   mode: EditorMode,
-  orientation: Orientation
+  orientation: Orientation,
+  customSheetId?: CustomSheetSizeId
 ): SheetDimensions {
+  if (mode === 'custom') {
+    const preset =
+      CUSTOM_SHEET_SIZES.find((s) => s.id === customSheetId) ??
+      CUSTOM_SHEET_SIZES[1]; // default 10x15
+    const isLandscape = orientation === 'landscape';
+    return {
+      portraitW: preset.portraitW,
+      portraitH: preset.portraitH,
+      w: isLandscape ? preset.portraitH : preset.portraitW,
+      h: isLandscape ? preset.portraitW : preset.portraitH,
+      cmLabel: isLandscape
+        ? `${preset.hCm} × ${preset.wCm} cm`
+        : `${preset.wCm} × ${preset.hCm} cm`,
+      portraitCmLabel: `${preset.wCm}×${preset.hCm}`,
+      landscapeCmLabel: `${preset.hCm}×${preset.wCm}`,
+      svgViewBoxW: preset.portraitW,
+      svgViewBoxH: preset.portraitH,
+    };
+  }
   const isPolaroid = mode === 'polaroid';
   const portraitW = isPolaroid ? SHEET_POLAROID_W : SHEET_PORTRAIT_W;
   const portraitH = isPolaroid ? SHEET_POLAROID_H : SHEET_PORTRAIT_H;
@@ -434,6 +535,22 @@ export function getModeGridSpec(mode: EditorMode): ModeGridSpec {
       photoW: PHOTO_3X4_W,
       photoH: PHOTO_3X4_H,
       labelShort: '3×4 Cliente',
+    };
+  }
+  if (mode === 'custom') {
+    const photoW = Math.round(CUSTOM_DEFAULT_PHOTO_W_CM * PPCM);
+    const photoH = Math.round(CUSTOM_DEFAULT_PHOTO_H_CM * PPCM);
+    const gap = Math.round(CUSTOM_DEFAULT_GAP_CM * PPCM);
+    const totalW = CUSTOM_DEFAULT_COLS * photoW + (CUSTOM_DEFAULT_COLS - 1) * gap;
+    const totalH = CUSTOM_DEFAULT_ROWS * photoH + (CUSTOM_DEFAULT_ROWS - 1) * gap;
+    return {
+      cols: CUSTOM_DEFAULT_COLS,
+      rows: CUSTOM_DEFAULT_ROWS,
+      baseX: Math.round((SHEET_PORTRAIT_W - totalW) / 2),
+      baseY: Math.round((SHEET_PORTRAIT_H - totalH) / 2),
+      photoW,
+      photoH,
+      labelShort: 'Personalizada',
     };
   }
   return {

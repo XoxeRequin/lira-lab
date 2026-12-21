@@ -6,6 +6,12 @@ import {
   BOLA_NATAL_MIN_SCALE_PERCENT,
   BOLA_NATAL_MIN_SIZE_CM,
   ChaveiroBulkItem,
+  CUSTOM_DEFAULT_PHOTO_H_CM,
+  CUSTOM_DEFAULT_PHOTO_W_CM,
+  CUSTOM_DEFAULT_SCALE_PERCENT,
+  CUSTOM_MAX_SCALE_PERCENT,
+  CUSTOM_MIN_SCALE_PERCENT,
+  CustomSheetSizeId,
   EditorMode,
   getModeGridSpec,
   getSheetDimensions,
@@ -101,6 +107,148 @@ export function computeBolaNatalMetrics(
   };
 }
 
+export interface CustomLayoutMetrics {
+  sheetW: number;
+  sheetH: number;
+  nominalPhotoWCm: number;
+  nominalPhotoHCm: number;
+  scalePercent: number;
+  photoWPx: number;
+  photoHPx: number;
+  cols: number;
+  rows: number;
+  maxCols: number;
+  maxRows: number;
+  gapXPx: number;
+  gapYPx: number;
+  gapXCm: number;
+  gapYCm: number;
+  maxGapXCm: number;
+  maxGapYCm: number;
+  totalWPx: number;
+  totalHPx: number;
+  baseX: number;
+  baseY: number;
+  marginXCm: number;
+  marginYCm: number;
+}
+
+export function computeCustomLayoutMetrics(config: LayoutConfig): CustomLayoutMetrics {
+  const dims = getSheetDimensions('custom', config.orientation, config.customSheetId);
+  const sheetW = dims.w;
+  const sheetH = dims.h;
+
+  const scalePercent = Math.max(
+    CUSTOM_MIN_SCALE_PERCENT,
+    Math.min(
+      CUSTOM_MAX_SCALE_PERCENT,
+      Number.isFinite(config.customScalePercent)
+        ? config.customScalePercent
+        : CUSTOM_DEFAULT_SCALE_PERCENT
+    )
+  );
+  const factor = scalePercent / 100;
+
+  const maxNominalWCm = Math.max(0.5, Number((sheetW / (PPCM * factor)).toFixed(2)));
+  const maxNominalHCm = Math.max(0.5, Number((sheetH / (PPCM * factor)).toFixed(2)));
+
+  const nominalPhotoWCm = Math.max(
+    0.5,
+    Math.min(
+      maxNominalWCm,
+      Number.isFinite(config.customPhotoWCm)
+        ? config.customPhotoWCm
+        : CUSTOM_DEFAULT_PHOTO_W_CM
+    )
+  );
+  const nominalPhotoHCm = Math.max(
+    0.5,
+    Math.min(
+      maxNominalHCm,
+      Number.isFinite(config.customPhotoHCm)
+        ? config.customPhotoHCm
+        : CUSTOM_DEFAULT_PHOTO_H_CM
+    )
+  );
+
+  const photoWPx = Math.max(60, Math.min(sheetW, Math.round(nominalPhotoWCm * PPCM * factor)));
+  const photoHPx = Math.max(60, Math.min(sheetH, Math.round(nominalPhotoHCm * PPCM * factor)));
+
+  // Max gap allowed when placing at least 2 photos; capped at 5 cm for clean slider UX
+  const maxGapXPxForSlider = Math.max(0, Math.min(5 * PPCM, sheetW - 2 * photoWPx));
+  const maxGapYPxForSlider = Math.max(0, Math.min(5 * PPCM, sheetH - 2 * photoHPx));
+
+  const rawGapXPx = Math.round(
+    (Number.isFinite(config.customGapXCm) ? Math.max(0, config.customGapXCm) : 0) * PPCM
+  );
+  const rawGapYPx = Math.round(
+    (Number.isFinite(config.customGapYCm) ? Math.max(0, config.customGapYCm) : 0) * PPCM
+  );
+
+  const gapXPx = Math.min(rawGapXPx, maxGapXPxForSlider);
+  const gapYPx = Math.min(rawGapYPx, maxGapYPxForSlider);
+
+  const maxCols = Math.max(1, Math.floor((sheetW + gapXPx) / (photoWPx + gapXPx)));
+  const maxRows = Math.max(1, Math.floor((sheetH + gapYPx) / (photoHPx + gapYPx)));
+
+  const cols = Math.max(
+    1,
+    Math.min(maxCols, Math.round(Number.isFinite(config.customCols) ? config.customCols : 1))
+  );
+  const rows = Math.max(
+    1,
+    Math.min(maxRows, Math.round(Number.isFinite(config.customRows) ? config.customRows : 1))
+  );
+
+  const effectiveGapX = cols > 1 ? gapXPx : 0;
+  const effectiveGapY = rows > 1 ? gapYPx : 0;
+
+  const totalWPx = cols * photoWPx + (cols - 1) * effectiveGapX;
+  const totalHPx = rows * photoHPx + (rows - 1) * effectiveGapY;
+  const baseX = Math.round((sheetW - totalWPx) / 2);
+  const baseY = Math.round((sheetH - totalHPx) / 2);
+
+  return {
+    sheetW,
+    sheetH,
+    nominalPhotoWCm,
+    nominalPhotoHCm,
+    scalePercent,
+    photoWPx,
+    photoHPx,
+    cols,
+    rows,
+    maxCols,
+    maxRows,
+    gapXPx,
+    gapYPx,
+    gapXCm: gapXPx / PPCM,
+    gapYCm: gapYPx / PPCM,
+    maxGapXCm: maxGapXPxForSlider / PPCM,
+    maxGapYCm: maxGapYPxForSlider / PPCM,
+    totalWPx,
+    totalHPx,
+    baseX,
+    baseY,
+    marginXCm: baseX / PPCM,
+    marginYCm: baseY / PPCM,
+  };
+}
+
+export function normalizeCustomConfig(config: LayoutConfig): LayoutConfig {
+  const m = computeCustomLayoutMetrics(config);
+  return {
+    ...config,
+    customPhotoWCm: m.nominalPhotoWCm,
+    customPhotoHCm: m.nominalPhotoHCm,
+    customScalePercent: m.scalePercent,
+    customGapXCm: Number(m.gapXCm.toFixed(2)),
+    customGapYCm: Number(m.gapYCm.toFixed(2)),
+    customCols: m.cols,
+    customRows: m.rows,
+  };
+}
+
 export function computeSheetGeometry(
   config: LayoutConfig,
   mode: EditorMode = '3x4_cal'
@@ -155,6 +303,29 @@ export function computeSheetGeometry(
           y: startY + row * (PHOTO_3X4_H + gapY),
           w: PHOTO_3X4_W,
           h: PHOTO_3X4_H,
+        });
+      }
+    }
+    return {
+      photoRects,
+      calendarRect: { x: 0, y: 0, w: 0, h: 0 },
+      miniPhotoRect: { x: 0, y: 0, w: 0, h: 0 },
+      miniBorderPx: 0,
+    };
+  }
+
+  if (mode === 'custom') {
+    const m = computeCustomLayoutMetrics(config);
+    const startX = m.baseX + Math.round(config.gridOffsetXMm * PPMM);
+    const startY = m.baseY + Math.round(config.gridOffsetYMm * PPMM);
+    const photoRects: PixelRect[] = [];
+    for (let row = 0; row < m.rows; row++) {
+      for (let col = 0; col < m.cols; col++) {
+        photoRects.push({
+          x: startX + col * (m.photoWPx + (m.cols > 1 ? m.gapXPx : 0)),
+          y: startY + row * (m.photoHPx + (m.rows > 1 ? m.gapYPx : 0)),
+          w: m.photoWPx,
+          h: m.photoHPx,
         });
       }
     }
@@ -574,12 +745,14 @@ export function renderSheetToCanvas(
   const isPolaroid = mode === 'polaroid';
   const isBolaNatal = mode === 'bola_natal';
   const isCliente = mode === '3x4_cliente';
+  const isCustom = mode === 'custom';
   const isChaveiro = isCliente && Boolean(config.clienteChaveiroMode);
-  const isCropMode = isPolaroid || isBolaNatal || isCliente;
-  const isLandscape = !isBolaNatal && !isCliente && config.orientation === 'landscape';
+  const isCropMode = isPolaroid || isBolaNatal || isCliente || isCustom;
+  const isLandscape =
+    !isBolaNatal && !isCliente && !isCustom && config.orientation === 'landscape';
   const hasCalendar = mode === '3x4_cal';
   const spec = getModeGridSpec(mode);
-  const dims = getSheetDimensions(mode, config.orientation);
+  const dims = getSheetDimensions(mode, config.orientation, config.customSheetId);
 
   const targetW = dims.w;
   const targetH = dims.h;
@@ -668,7 +841,9 @@ export function renderSheetToCanvas(
                 : 'Foto A (3×4)'
               : isCliente
                 ? `3×4 Cliente #${idx + 1}`
-                : `Foto ${spec.labelShort} #${idx + 1}`,
+                : isCustom
+                  ? `Foto #${idx + 1}`
+                  : `Foto ${spec.labelShort} #${idx + 1}`,
         rect.x + rect.w / 2,
         rect.y + rect.h / 2 - 38
       );
@@ -678,7 +853,9 @@ export function renderSheetToCanvas(
       ctx.fillText(
         isBolaNatal
           ? `Ø ${String(Number(config.bolaSizeCm.toFixed(2))).replace('.', ',')} cm · ${rect.w} px`
-          : `${rect.w} × ${rect.h} px`,
+          : isCustom
+            ? `${String(Number(config.customPhotoWCm.toFixed(2))).replace('.', ',')}×${String(Number(config.customPhotoHCm.toFixed(2))).replace('.', ',')} cm · ${rect.w}×${rect.h} px`
+            : `${rect.w} × ${rect.h} px`,
         rect.x + rect.w / 2,
         rect.y + rect.h / 2 + 30
       );
@@ -994,7 +1171,8 @@ export function createSamplePortraitCanvas(mode: EditorMode = '3x4_cal'): HTMLCa
 
 export function formatExportFilename(
   mode: EditorMode = '3x4_cal',
-  now = new Date()
+  now = new Date(),
+  customSheetId?: CustomSheetSizeId
 ): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   const yyyy = now.getFullYear();
@@ -1013,7 +1191,9 @@ export function formatExportFilename(
             ? 'bola_natal_10x15'
             : mode === '3x4_cliente'
               ? '3x4_cliente_10x15'
-              : '3x4_calendario';
+              : mode === 'custom'
+                ? `personalizada_${customSheetId || '10x15'}`
+                : '3x4_calendario';
   return `${prefix}_${yyyy}-${mm}-${dd}_${hh}-${min}.jpg`;
 }
 
@@ -1059,7 +1239,11 @@ export function exportSheetAsJpeg(options: {
 
   const blob = new Blob([bytes], { type: 'image/jpeg' });
   const blobUrl = URL.createObjectURL(blob);
-  const filename = formatExportFilename(options.mode);
+  const filename = formatExportFilename(
+    options.mode,
+    new Date(),
+    options.config.customSheetId
+  );
 
   const link = document.createElement('a');
   link.href = blobUrl;

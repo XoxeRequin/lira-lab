@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Download, FileCode2, FolderArchive } from 'lucide-react';
 import { LIRA_LOGO_DATA_URI } from '../assets/embeddedAssets';
 import {
+  CustomSheetSizeId,
   EDITOR_MODES,
   EditorMode,
   getSheetDimensions,
@@ -13,6 +14,7 @@ interface HeaderProps {
   mode: EditorMode;
   onSelectMode: (mode: EditorMode) => void;
   orientation: Orientation;
+  customSheetId?: CustomSheetSizeId;
   isPolaroidBulk?: boolean;
   bulkCount?: number;
   bulkExportProgress?: PolaroidBulkExportProgress | null;
@@ -24,6 +26,7 @@ export const Header: React.FC<HeaderProps> = ({
   mode,
   onSelectMode,
   orientation,
+  customSheetId,
   isPolaroidBulk = false,
   bulkCount = 0,
   bulkExportProgress = null,
@@ -34,7 +37,7 @@ export const Header: React.FC<HeaderProps> = ({
   const closeTimerRef = useRef<number | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const dims = getSheetDimensions(mode, orientation);
+  const dims = getSheetDimensions(mode, orientation, customSheetId);
   const dimPx = `${dims.w} × ${dims.h} px`;
   const dimCm = dims.cmLabel;
   const activeMode = EDITOR_MODES.find((m) => m.id === mode) ?? EDITOR_MODES[0];

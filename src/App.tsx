@@ -31,6 +31,7 @@ import {
   exportSheetAsJpeg,
   getAspectCoverZoom,
   getSquareCoverZoom,
+  normalizeCustomConfig,
 } from './utils/canvasRenderer';
 import { ensureGoogleFontLoaded } from './utils/googleFonts';
 import { buildStandaloneOfflineHtml } from './utils/offlineHtmlGenerator';
@@ -178,6 +179,9 @@ function readStoredConfigForMode(mode: EditorMode): LayoutConfig {
       // Ignore storage access errors
     }
   }
+  if (mode === 'custom') {
+    merged = normalizeCustomConfig(merged);
+  }
   return merged;
 }
 
@@ -189,6 +193,7 @@ function readAllInitialConfigs(): Record<EditorMode, LayoutConfig> {
     polaroid: readStoredConfigForMode('polaroid'),
     bola_natal: readStoredConfigForMode('bola_natal'),
     '3x4_cliente': readStoredConfigForMode('3x4_cliente'),
+    custom: readStoredConfigForMode('custom'),
   };
 }
 
@@ -205,7 +210,9 @@ export default function App() {
     (updater: (prev: LayoutConfig) => LayoutConfig) => {
       setConfigsByMode((prevAll) => {
         const prevModeConfig = prevAll[mode];
-        const nextModeConfig = updater(prevModeConfig);
+        const rawNext = updater(prevModeConfig);
+        const nextModeConfig =
+          mode === 'custom' ? normalizeCustomConfig(rawNext) : rawNext;
         if (
           mode === 'bola_natal' &&
           nextModeConfig.bolaScalePercent !== prevModeConfig.bolaScalePercent
@@ -214,6 +221,16 @@ export default function App() {
             localStorage.setItem(
               STORAGE_KEYS.BOLA_NATAL_SCALE_PERCENT,
               String(nextModeConfig.bolaScalePercent)
+            );
+          } catch {
+            // Ignore storage access errors
+          }
+        }
+        if (mode === 'custom') {
+          try {
+            localStorage.setItem(
+              STORAGE_KEYS.presetForMode('custom'),
+              JSON.stringify(nextModeConfig)
             );
           } catch {
             // Ignore storage access errors
@@ -254,9 +271,16 @@ export default function App() {
     offset: { x: number; y: number };
   } | null>(null);
 
+  // Montagem Personalizada dynamic crop state (re-framed live when photo W×H changes)
+  const [customCropState, setCustomCropState] = useState<{
+    zoom: number;
+    offset: { x: number; y: number };
+  } | null>(null);
+  const [customCropThumbUrl, setCustomCropThumbUrl] = useState<string | null>(null);
+
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [cropTargetMode, setCropTargetMode] = useState<
-    'polaroid' | 'bola_natal' | 'cliente_a' | 'cliente_b'
+    'polaroid' | 'bola_natal' | 'cliente_a' | 'cliente_b' | 'custom'
   >('polaroid');
 
   // Bulk mode states (isolated per mode so switching modes preserves batches)
@@ -475,9 +499,15 @@ export default function App() {
         setClienteACroppedCanvas(null);
         setClienteACroppedPreviewUrl(null);
         setClienteACropState(null);
+        setCustomCropState(null);
+        setCustomCropThumbUrl(null);
 
         if (mode === '3x4_cliente') {
           setCropTargetMode('cliente_a');
+          setCropTargetBulkId(null);
+          setIsCropModalOpen(true);
+        } else if (mode === 'custom') {
+          setCropTargetMode('custom');
           setCropTargetBulkId(null);
           setIsCropModalOpen(true);
         } else {
@@ -1070,10 +1100,20 @@ export default function App() {
       setClienteACroppedCanvas(sample);
       setClienteACroppedPreviewUrl(dataUrl);
       setClienteACropState(null);
+      setCustomCropState(null);
+      setCustomCropThumbUrl(null);
+    } else if (mode === 'custom') {
+      setClienteACroppedCanvas(null);
+      setClienteACroppedPreviewUrl(null);
+      setClienteACropState(null);
+      setCustomCropState(null);
+      setCustomCropThumbUrl(dataUrl);
     } else {
       setClienteACroppedCanvas(null);
       setClienteACroppedPreviewUrl(null);
       setClienteACropState(null);
+      setCustomCropState(null);
+      setCustomCropThumbUrl(null);
     }
     showToast(`Foto de teste ${spec.labelShort} carregada.`);
   }, [mode, configsByMode.polaroid, showToast]);
@@ -1090,6 +1130,8 @@ export default function App() {
     setClienteACroppedCanvas(null);
     setClienteACroppedPreviewUrl(null);
     setClienteACropState(null);
+    setCustomCropState(null);
+    setCustomCropThumbUrl(null);
   }, [mode, handleClearBulkItems]);
 
   const handleConfirmPolaroidCrop = useCallback(
@@ -1185,6 +1227,14 @@ export default function App() {
         setClienteBCropState(cropState);
         setIsCropModalOpen(false);
         showToast('Recorte 3:4 aplicado à Foto B.');
+        return;
+      }
+
+      if (cropTargetMode === 'custom') {
+        setCustomCropState(cropState);
+        setCustomCropThumbUrl(generateCropThumbDataUrl(cropped));
+        setIsCropModalOpen(false);
+        showToast('Recorte proporcional aplicado à Montagem Personalizada.');
       }
     },
     [cropTargetBulkId, cropTargetMode, showToast]
@@ -1321,13 +1371,23 @@ export default function App() {
         // Ignore storage access errors
       }
     }
+    if (mode === 'custom') {
+      try {
+        localStorage.setItem(
+          STORAGE_KEYS.presetForMode('custom'),
+          JSON.stringify(base)
+        );
+      } catch {
+        // Ignore storage access errors
+      }
+    }
     setConfigsByMode((prevAll) => {
       const cur = prevAll[mode];
       return {
         ...prevAll,
         [mode]: {
           ...base,
-          orientation: cur.orientation,
+          orientation: mode === 'custom' ? base.orientation : cur.orientation,
           polaroidCaption: mode === 'polaroid' ? cur.polaroidCaption : base.polaroidCaption,
           calNaturalAspect:
             mode === '3x4_cal'
@@ -1359,7 +1419,26 @@ export default function App() {
   const activeCroppedCanvas =
     mode === '3x4_cliente' ? clienteACroppedCanvas : null;
   const activeCroppedPreviewUrl =
-    mode === '3x4_cliente' ? clienteACroppedPreviewUrl : null;
+    mode === '3x4_cliente'
+      ? clienteACroppedPreviewUrl
+      : mode === 'custom'
+        ? customCropThumbUrl
+        : null;
+  const activeCustomCropTransform =
+    mode === 'custom' && photoImg
+      ? customCropState ??
+        (photoDimensions
+          ? {
+              zoom: getAspectCoverZoom(
+                photoDimensions.w,
+                photoDimensions.h,
+                config.customPhotoWCm,
+                config.customPhotoHCm
+              ),
+              offset: { x: 0, y: 0 },
+            }
+          : null)
+      : null;
 
   const handleExportJpeg = useCallback(async () => {
     if (isChaveiroBulk) {
@@ -1452,6 +1531,20 @@ export default function App() {
       return;
     }
 
+    if (mode === 'custom') {
+      const result = exportSheetAsJpeg({
+        mode: 'custom',
+        config,
+        photoImg,
+        polaroidCroppedImg: null,
+        polaroidCropTransform: activeCustomCropTransform,
+        calendarImg: null,
+      });
+      setLastExport(result);
+      showToast(`Exportado: ${result.filename}`);
+      return;
+    }
+
     const result = exportSheetAsJpeg({
       mode,
       config:
@@ -1476,6 +1569,7 @@ export default function App() {
     config,
     photoImg,
     activeCroppedCanvas,
+    activeCustomCropTransform,
     clienteBImg,
     clienteBCroppedCanvas,
     calendarImg,
@@ -1551,12 +1645,16 @@ export default function App() {
     ? cropTargetChaveiroSlot.cropZoom
     : cropTargetBulkItem
       ? cropTargetBulkItem.cropZoom
-      : undefined;
+      : cropTargetMode === 'custom'
+        ? customCropState?.zoom
+        : undefined;
   const cropModalInitialOffset = cropTargetChaveiroSlot
     ? cropTargetChaveiroSlot.cropOffset
     : cropTargetBulkItem
       ? cropTargetBulkItem.cropOffset
-      : undefined;
+      : cropTargetMode === 'custom'
+        ? customCropState?.offset
+        : undefined;
 
   const handleOpenSingleCrop = useCallback(() => {
     if (mode === 'bola_natal' || mode === 'polaroid') {
@@ -1571,6 +1669,8 @@ export default function App() {
     if (!photoImg) return;
     if (mode === '3x4_cliente') {
       setCropTargetMode('cliente_a');
+    } else if (mode === 'custom') {
+      setCropTargetMode('custom');
     }
     setCropTargetBulkId(null);
     setIsCropModalOpen(true);
@@ -1593,6 +1693,7 @@ export default function App() {
         mode={mode}
         onSelectMode={handleSelectMode}
         orientation={config.orientation}
+        customSheetId={config.customSheetId}
         isPolaroidBulk={isActiveBulk}
         bulkCount={activeBulkCount}
         bulkExportProgress={bulkExportProgress}
@@ -1629,6 +1730,7 @@ export default function App() {
           clienteBCroppedPreviewUrl={clienteBCroppedPreviewUrl}
           clienteBDimensions={clienteBDimensions}
           onOpenClienteCrop={handleOpenClienteCrop}
+          onOpenCustomCrop={handleOpenSingleCrop}
           onSelectClienteBFile={handleSelectClienteBFile}
           onClearClienteB={handleClearClienteB}
           chaveiroBulkItems={chaveiroBulkItems}
@@ -1672,6 +1774,8 @@ export default function App() {
           onOpenChaveiroBulkCrop={handleOpenChaveiroBulkCrop}
           onAddChaveiroSheet={handleAddChaveiroSheet}
           onOpenClienteCrop={handleOpenClienteCrop}
+          customCropTransform={activeCustomCropTransform}
+          onOpenCustomCrop={handleOpenSingleCrop}
           bulkExportProgress={bulkExportProgress}
           onSelectPhotoFile={handleSelectPhotoFile}
           onSelectPhotoFiles={handleSelectPhotoFiles}
@@ -1683,7 +1787,18 @@ export default function App() {
 
       <PolaroidCropModal
         isOpen={isCropModalOpen}
-        aspectRatio={isClienteCrop ? { w: 3, h: 4 } : { w: 1, h: 1 }}
+        aspectRatio={
+          isClienteCrop
+            ? { w: 3, h: 4 }
+            : cropTargetMode === 'custom'
+              ? { w: config.customPhotoWCm, h: config.customPhotoHCm }
+              : { w: 1, h: 1 }
+        }
+        aspectLabel={
+          cropTargetMode === 'custom'
+            ? `${String(Number(config.customPhotoWCm.toFixed(2))).replace('.', ',')}×${String(Number(config.customPhotoHCm.toFixed(2))).replace('.', ',')} cm`
+            : undefined
+        }
         title={
           cropTargetMode === 'cliente_a'
             ? config.clienteChaveiroMode
@@ -1691,9 +1806,11 @@ export default function App() {
               : 'Recorte 3:4 (Enviado pelo cliente)'
             : cropTargetMode === 'cliente_b'
               ? 'Recorte 3:4 — Foto B (Chaveiro)'
-              : cropTargetMode === 'bola_natal'
-                ? 'Recorte Quadrado 1:1 (Bola de Natal)'
-                : 'Recorte Quadrado 1:1 (Polaroid)'
+              : cropTargetMode === 'custom'
+                ? 'Recorte Proporcional (Montagem Personalizada)'
+                : cropTargetMode === 'bola_natal'
+                  ? 'Recorte Quadrado 1:1 (Bola de Natal)'
+                  : 'Recorte Quadrado 1:1 (Polaroid)'
         }
         sourceImg={cropModalSourceImg}
         fileName={cropModalFileName}
