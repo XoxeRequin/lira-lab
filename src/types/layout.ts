@@ -22,10 +22,10 @@ export const PHOTO_POLAROID_H = Math.round(PHOTO_POLAROID_DEFAULT_CM * PPCM); //
 
 export const BOLA_NATAL_PRESET_CMS = [6, 6.5, 7] as const;
 export const BOLA_NATAL_DEFAULT_SIZE_CM = 6.5; // 1950 px @ 300 ppcm
-export const BOLA_NATAL_DEFAULT_GAP_CM = 0.5;  // 150 px @ 300 ppcm
+export const BOLA_NATAL_DEFAULT_GAP_CM = 0.15; // 45 px @ 300 ppcm
 export const BOLA_NATAL_MIN_SIZE_CM = 4.0;
 export const BOLA_NATAL_MAX_SIZE_CM = 7.4;
-export const BOLA_NATAL_DEFAULT_SCALE_PERCENT = 94.5;
+export const BOLA_NATAL_DEFAULT_SCALE_PERCENT = 97;
 export const BOLA_NATAL_MIN_SCALE_PERCENT = 85;
 export const BOLA_NATAL_MAX_SCALE_PERCENT = 110;
 
