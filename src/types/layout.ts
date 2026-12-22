@@ -148,7 +148,7 @@ export const EDITOR_MODES: {
   },
   {
     id: 'custom',
-    label: 'Montagem Personalizada',
+    label: 'Cartela Personalizada',
     shortLabel: 'Personalizada',
     description: 'Folha livre (9×12 até 20×30), tamanho, repetições e calibração',
   },
@@ -210,7 +210,7 @@ export interface LayoutConfig {
   clienteChaveiroMode: boolean;
   clienteSwapCounts: boolean; // false = A(5) + B(4), true = A(4) + B(5)
 
-  // Montagem Personalizada settings — used only in 'custom'
+  // Cartela Personalizada settings — used only in 'custom'
   customSheetId: CustomSheetSizeId;
   customPhotoWCm: number;
   customPhotoHCm: number;

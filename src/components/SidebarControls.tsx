@@ -1852,7 +1852,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             : isClienteMode
               ? 'Grade das 9 Fotos 3×4 (10×15)'
               : isCustom
-                ? 'Montagem Personalizada (300 ppcm)'
+                ? 'Cartela Personalizada (300 ppcm)'
                 : isPolaroid
                   ? 'Enquadramento 9×12 (EZ Controller)'
                   : isBolaNatal

@@ -271,7 +271,7 @@ export default function App() {
     offset: { x: number; y: number };
   } | null>(null);
 
-  // Montagem Personalizada dynamic crop state (re-framed live when photo W×H changes)
+  // Cartela Personalizada dynamic crop state (re-framed live when photo W×H changes)
   const [customCropState, setCustomCropState] = useState<{
     zoom: number;
     offset: { x: number; y: number };
@@ -1234,7 +1234,7 @@ export default function App() {
         setCustomCropState(cropState);
         setCustomCropThumbUrl(generateCropThumbDataUrl(cropped));
         setIsCropModalOpen(false);
-        showToast('Recorte proporcional aplicado à Montagem Personalizada.');
+        showToast('Recorte proporcional aplicado à Cartela Personalizada.');
       }
     },
     [cropTargetBulkId, cropTargetMode, showToast]
@@ -1807,7 +1807,7 @@ export default function App() {
             : cropTargetMode === 'cliente_b'
               ? 'Recorte 3:4 — Foto B (Chaveiro)'
               : cropTargetMode === 'custom'
-                ? 'Recorte Proporcional (Montagem Personalizada)'
+                ? 'Recorte Proporcional (Cartela Personalizada)'
                 : cropTargetMode === 'bola_natal'
                   ? 'Recorte Quadrado 1:1 (Bola de Natal)'
                   : 'Recorte Quadrado 1:1 (Polaroid)'
