@@ -4,8 +4,11 @@ import { PolaroidCropModal } from './components/PolaroidCropModal';
 import { LastExportInfo, PreviewCanvas } from './components/PreviewCanvas';
 import { SidebarControls } from './components/SidebarControls';
 import {
+  BOLA_NATAL_DEFAULT_GUIDE_WIDTH_PX,
   BOLA_NATAL_DEFAULT_SCALE_PERCENT,
+  BOLA_NATAL_MAX_GUIDE_WIDTH_PX,
   BOLA_NATAL_MAX_SCALE_PERCENT,
+  BOLA_NATAL_MIN_GUIDE_WIDTH_PX,
   BOLA_NATAL_MIN_SCALE_PERCENT,
   ChaveiroBulkItem,
   ChaveiroPhotoSlot,
@@ -17,6 +20,8 @@ import {
   LayoutConfig,
   PolaroidBulkExportProgress,
   PolaroidBulkItem,
+  PRINT_SCALE_MAX_PERCENT,
+  PRINT_SCALE_MIN_PERCENT,
   STORAGE_KEYS,
   SVG_DEFAULT_CONFIG,
 } from './types/layout';
@@ -175,6 +180,43 @@ function readStoredConfigForMode(mode: EditorMode): LayoutConfig {
           };
         }
       }
+      const savedGuideWidth = localStorage.getItem(STORAGE_KEYS.BOLA_NATAL_GUIDE_WIDTH_PX);
+      if (savedGuideWidth !== null) {
+        const parsedWidth = parseFloat(savedGuideWidth);
+        if (Number.isFinite(parsedWidth)) {
+          merged = {
+            ...merged,
+            bolaGuideWidthPx: Math.max(
+              BOLA_NATAL_MIN_GUIDE_WIDTH_PX,
+              Math.min(BOLA_NATAL_MAX_GUIDE_WIDTH_PX, Math.round(parsedWidth))
+            ),
+          };
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  if (
+    mode === '3x4_cal' ||
+    mode === '5x5' ||
+    mode === '5x7' ||
+    mode === '3x4_cliente'
+  ) {
+    try {
+      const savedPrintScale = localStorage.getItem(STORAGE_KEYS.printScaleForMode(mode));
+      if (savedPrintScale !== null) {
+        const parsed = parseFloat(savedPrintScale);
+        if (Number.isFinite(parsed)) {
+          merged = {
+            ...merged,
+            printScalePercent: Math.max(
+              PRINT_SCALE_MIN_PERCENT,
+              Math.min(PRINT_SCALE_MAX_PERCENT, parsed)
+            ),
+          };
+        }
+      }
     } catch {
       // Ignore storage access errors
     }
@@ -221,6 +263,35 @@ export default function App() {
             localStorage.setItem(
               STORAGE_KEYS.BOLA_NATAL_SCALE_PERCENT,
               String(nextModeConfig.bolaScalePercent)
+            );
+          } catch {
+            // Ignore storage access errors
+          }
+        }
+        if (
+          mode === 'bola_natal' &&
+          nextModeConfig.bolaGuideWidthPx !== prevModeConfig.bolaGuideWidthPx
+        ) {
+          try {
+            localStorage.setItem(
+              STORAGE_KEYS.BOLA_NATAL_GUIDE_WIDTH_PX,
+              String(nextModeConfig.bolaGuideWidthPx)
+            );
+          } catch {
+            // Ignore storage access errors
+          }
+        }
+        if (
+          (mode === '3x4_cal' ||
+            mode === '5x5' ||
+            mode === '5x7' ||
+            mode === '3x4_cliente') &&
+          nextModeConfig.printScalePercent !== prevModeConfig.printScalePercent
+        ) {
+          try {
+            localStorage.setItem(
+              STORAGE_KEYS.printScaleForMode(mode),
+              String(nextModeConfig.printScalePercent)
             );
           } catch {
             // Ignore storage access errors
@@ -1351,6 +1422,21 @@ export default function App() {
           STORAGE_KEYS.BOLA_NATAL_SCALE_PERCENT,
           String(configToSave.bolaScalePercent)
         );
+        localStorage.setItem(
+          STORAGE_KEYS.BOLA_NATAL_GUIDE_WIDTH_PX,
+          String(configToSave.bolaGuideWidthPx)
+        );
+      }
+      if (
+        mode === '3x4_cal' ||
+        mode === '5x5' ||
+        mode === '5x7' ||
+        mode === '3x4_cliente'
+      ) {
+        localStorage.setItem(
+          STORAGE_KEYS.printScaleForMode(mode),
+          String(configToSave.printScalePercent)
+        );
       }
       const item = EDITOR_MODES.find((m) => m.id === mode);
       showToast(`Padrão salvo para o modo ${item?.shortLabel || mode}.`);
@@ -1366,6 +1452,25 @@ export default function App() {
         localStorage.setItem(
           STORAGE_KEYS.BOLA_NATAL_SCALE_PERCENT,
           String(BOLA_NATAL_DEFAULT_SCALE_PERCENT)
+        );
+        localStorage.setItem(
+          STORAGE_KEYS.BOLA_NATAL_GUIDE_WIDTH_PX,
+          String(BOLA_NATAL_DEFAULT_GUIDE_WIDTH_PX)
+        );
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+    if (
+      mode === '3x4_cal' ||
+      mode === '5x5' ||
+      mode === '5x7' ||
+      mode === '3x4_cliente'
+    ) {
+      try {
+        localStorage.setItem(
+          STORAGE_KEYS.printScaleForMode(mode),
+          String(base.printScalePercent)
         );
       } catch {
         // Ignore storage access errors

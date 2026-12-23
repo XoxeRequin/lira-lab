@@ -31,6 +31,7 @@ import {
   computeCustomLayoutMetrics,
   computeSheetGeometry,
   formatBytes,
+  getClampedPrintScalePercent,
   renderSheetToCanvas,
 } from '../utils/canvasRenderer';
 import { ensureGoogleFontLoaded } from '../utils/googleFonts';
@@ -745,9 +746,14 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     if (dragStateRef.current.active) {
       const rawXpx = pt.x - dragStateRef.current.offsetXpx;
       const rawYpx = pt.y - dragStateRef.current.offsetYpx;
+      const factor = getClampedPrintScalePercent(config.printScalePercent) / 100;
+      const cx = SHEET_PORTRAIT_W / 2;
+      const cy = SHEET_PORTRAIT_H / 2;
+      const nominalXpx = cx + (rawXpx - cx) / factor;
+      const nominalYpx = cy + (rawYpx - cy) / factor;
 
-      const clampedXpx = Math.max(-300, Math.min(SHEET_PORTRAIT_W - 60, rawXpx));
-      const clampedYpx = Math.max(-300, Math.min(SHEET_PORTRAIT_H - 60, rawYpx));
+      const clampedXpx = Math.max(-300, Math.min(SHEET_PORTRAIT_W - 60, nominalXpx));
+      const clampedYpx = Math.max(-300, Math.min(SHEET_PORTRAIT_H - 60, nominalYpx));
 
       onChangeConfig((prev) => ({
         ...prev,

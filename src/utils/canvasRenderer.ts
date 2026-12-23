@@ -1,8 +1,11 @@
 import JSZip from 'jszip';
 import {
+  BOLA_NATAL_DEFAULT_GUIDE_WIDTH_PX,
   BOLA_NATAL_DEFAULT_SCALE_PERCENT,
+  BOLA_NATAL_MAX_GUIDE_WIDTH_PX,
   BOLA_NATAL_MAX_SCALE_PERCENT,
   BOLA_NATAL_MAX_SIZE_CM,
+  BOLA_NATAL_MIN_GUIDE_WIDTH_PX,
   BOLA_NATAL_MIN_SCALE_PERCENT,
   BOLA_NATAL_MIN_SIZE_CM,
   ChaveiroBulkItem,
@@ -22,6 +25,9 @@ import {
   PolaroidBulkItem,
   PPCM,
   PPMM,
+  PRINT_SCALE_DEFAULT_PERCENT,
+  PRINT_SCALE_MAX_PERCENT,
+  PRINT_SCALE_MIN_PERCENT,
   SHEET_POLAROID_H,
   SHEET_POLAROID_W,
   SHEET_PORTRAIT_H,
@@ -249,6 +255,16 @@ export function normalizeCustomConfig(config: LayoutConfig): LayoutConfig {
   };
 }
 
+export function getClampedPrintScalePercent(raw?: number): number {
+  return Math.max(
+    PRINT_SCALE_MIN_PERCENT,
+    Math.min(
+      PRINT_SCALE_MAX_PERCENT,
+      Number.isFinite(raw) ? (raw as number) : PRINT_SCALE_DEFAULT_PERCENT
+    )
+  );
+}
+
 export function computeSheetGeometry(
   config: LayoutConfig,
   mode: EditorMode = '3x4_cal'
@@ -286,10 +302,14 @@ export function computeSheetGeometry(
   }
 
   if (mode === '3x4_cliente') {
+    const scalePercent = getClampedPrintScalePercent(config.printScalePercent);
+    const factor = scalePercent / 100;
+    const photoW = Math.round(PHOTO_3X4_W * factor);
+    const photoH = Math.round(PHOTO_3X4_H * factor);
     const gapX = Math.max(0, Math.round(config.gridGapHMm * PPMM));
     const gapY = Math.max(0, Math.round(config.gridGapVMm * PPMM));
-    const totalW = 3 * PHOTO_3X4_W + 2 * gapX;
-    const totalH = 3 * PHOTO_3X4_H + 2 * gapY;
+    const totalW = 3 * photoW + 2 * gapX;
+    const totalH = 3 * photoH + 2 * gapY;
     const baseX = Math.round((SHEET_PORTRAIT_W - totalW) / 2);
     const baseY = Math.round((SHEET_PORTRAIT_H - totalH) / 2);
     const startX = baseX + Math.round(config.gridOffsetXMm * PPMM);
@@ -299,10 +319,10 @@ export function computeSheetGeometry(
     for (let row = 0; row < 3; row++) {
       for (let col = 0; col < 3; col++) {
         photoRects.push({
-          x: startX + col * (PHOTO_3X4_W + gapX),
-          y: startY + row * (PHOTO_3X4_H + gapY),
-          w: PHOTO_3X4_W,
-          h: PHOTO_3X4_H,
+          x: startX + col * (photoW + gapX),
+          y: startY + row * (photoH + gapY),
+          w: photoW,
+          h: photoH,
         });
       }
     }
@@ -338,44 +358,84 @@ export function computeSheetGeometry(
   }
 
   const spec = getModeGridSpec(mode);
-  const startX = spec.baseX + Math.round(config.gridOffsetXMm * PPMM);
+  const scalePercent = getClampedPrintScalePercent(config.printScalePercent);
+  const factor = scalePercent / 100;
+  const photoW = Math.round(spec.photoW * factor);
+  const photoH = Math.round(spec.photoH * factor);
+  const gapX = Math.round(config.gridGapHMm * PPMM * factor);
+  const gapY = Math.round(config.gridGapVMm * PPMM * factor);
+
+  if (mode === '3x4_cal') {
+    const cx = SHEET_PORTRAIT_W / 2;
+    const cy = SHEET_PORTRAIT_H / 2;
+    const nominalStartX = spec.baseX + config.gridOffsetXMm * PPMM;
+    const nominalStartY = spec.baseY + config.gridOffsetYMm * PPMM;
+    const startX = Math.round(cx + (nominalStartX - cx) * factor);
+    const startY = Math.round(cy + (nominalStartY - cy) * factor);
+
+    const photoRects: PixelRect[] = [];
+    for (let row = 0; row < spec.rows; row++) {
+      for (let col = 0; col < spec.cols; col++) {
+        photoRects.push({
+          x: startX + col * (photoW + gapX),
+          y: startY + row * (photoH + gapY),
+          w: photoW,
+          h: photoH,
+        });
+      }
+    }
+
+    const calNomX = config.calXCm * PPCM;
+    const calNomY = config.calYCm * PPCM;
+    const calendarRect: PixelRect = {
+      x: Math.round(cx + (calNomX - cx) * factor),
+      y: Math.round(cy + (calNomY - cy) * factor),
+      w: Math.round(config.calWCm * PPCM * factor),
+      h: Math.round(config.calHCm * PPCM * factor),
+    };
+
+    const miniNomX = config.miniXCm * PPCM;
+    const miniNomY = config.miniYCm * PPCM;
+    const miniW = Math.max(30, Math.round(config.miniWCm * PPCM * factor));
+    const miniH = Math.round(miniW * (4 / 3));
+    const miniPhotoRect: PixelRect = {
+      x: Math.round(cx + (miniNomX - cx) * factor),
+      y: Math.round(cy + (miniNomY - cy) * factor),
+      w: miniW,
+      h: miniH,
+    };
+
+    return {
+      photoRects,
+      calendarRect,
+      miniPhotoRect,
+      miniBorderPx: Math.max(0, Math.round(config.miniBorderMm * PPMM * factor)),
+    };
+  }
+
+  // 5x5 and 5x7: horizontally centered with calibrated photo sizes and gaps
+  const totalW = spec.cols * photoW + (spec.cols - 1) * gapX;
+  const baseX = Math.round((SHEET_PORTRAIT_W - totalW) / 2);
+  const startX = baseX + Math.round(config.gridOffsetXMm * PPMM);
   const startY = spec.baseY + Math.round(config.gridOffsetYMm * PPMM);
-  const gapX = Math.round(config.gridGapHMm * PPMM);
-  const gapY = Math.round(config.gridGapVMm * PPMM);
 
   const photoRects: PixelRect[] = [];
   for (let row = 0; row < spec.rows; row++) {
     for (let col = 0; col < spec.cols; col++) {
       photoRects.push({
-        x: startX + col * (spec.photoW + gapX),
-        y: startY + row * (spec.photoH + gapY),
-        w: spec.photoW,
-        h: spec.photoH,
+        x: startX + col * (photoW + gapX),
+        y: startY + row * (photoH + gapY),
+        w: photoW,
+        h: photoH,
       });
     }
   }
 
-  const calendarRect: PixelRect = {
-    x: Math.round(config.calXCm * PPCM),
-    y: Math.round(config.calYCm * PPCM),
-    w: Math.round(config.calWCm * PPCM),
-    h: Math.round(config.calHCm * PPCM),
-  };
-
-  const miniW = Math.max(30, Math.round(config.miniWCm * PPCM));
-  const miniH = Math.round(miniW * (4 / 3));
-  const miniPhotoRect: PixelRect = {
-    x: Math.round(config.miniXCm * PPCM),
-    y: Math.round(config.miniYCm * PPCM),
-    w: miniW,
-    h: miniH,
-  };
-
   return {
     photoRects,
-    calendarRect,
-    miniPhotoRect,
-    miniBorderPx: Math.max(0, Math.round(config.miniBorderMm * PPMM)),
+    calendarRect: { x: 0, y: 0, w: 0, h: 0 },
+    miniPhotoRect: { x: 0, y: 0, w: 0, h: 0 },
+    miniBorderPx: 0,
   };
 }
 
@@ -874,18 +934,46 @@ export function renderSheetToCanvas(
 
   if (shouldDrawCutLines) {
     ctx.save();
-    ctx.strokeStyle = isExport ? 'rgba(120, 120, 120, 0.45)' : 'rgba(15, 23, 42, 0.45)';
-    ctx.lineWidth = isExport ? 2 : 3;
     if (isBolaNatal) {
+      const baseWidth = Math.max(
+        BOLA_NATAL_MIN_GUIDE_WIDTH_PX,
+        Math.min(
+          BOLA_NATAL_MAX_GUIDE_WIDTH_PX,
+          Number.isFinite(config.bolaGuideWidthPx)
+            ? config.bolaGuideWidthPx
+            : BOLA_NATAL_DEFAULT_GUIDE_WIDTH_PX
+        )
+      );
+      const outerStrokeW = Math.max(baseWidth + 2, Math.round(baseWidth * 1.45));
+      const innerStrokeW = Math.max(1.5, Math.round(baseWidth * 0.65));
+      const dashLen = Math.max(18, Math.round(baseWidth * 2.8));
+      const gapLen = Math.max(14, Math.round(baseWidth * 2.0));
+
       geom.photoRects.forEach((rect) => {
         const cx = rect.x + rect.w / 2;
         const cy = rect.y + rect.h / 2;
         const r = rect.w / 2;
+
+        // Pass 1: light solid base ring (visible on dark/black backgrounds)
         ctx.beginPath();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.lineWidth = outerStrokeW;
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Pass 2: dark graphite dashed ring on top (visible on light/white backgrounds)
+        ctx.beginPath();
+        ctx.setLineDash([dashLen, gapLen]);
+        ctx.strokeStyle = 'rgba(42, 42, 42, 0.92)';
+        ctx.lineWidth = innerStrokeW;
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.stroke();
       });
+      ctx.setLineDash([]);
     } else {
+      ctx.strokeStyle = isExport ? 'rgba(120, 120, 120, 0.45)' : 'rgba(15, 23, 42, 0.45)';
+      ctx.lineWidth = isExport ? 2 : 3;
       geom.photoRects.forEach((rect) => {
         ctx.strokeRect(rect.x, rect.y, rect.w, rect.h);
       });

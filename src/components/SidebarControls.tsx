@@ -21,9 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  BOLA_NATAL_DEFAULT_GUIDE_WIDTH_PX,
   BOLA_NATAL_DEFAULT_SCALE_PERCENT,
+  BOLA_NATAL_MAX_GUIDE_WIDTH_PX,
   BOLA_NATAL_MAX_SCALE_PERCENT,
   BOLA_NATAL_MAX_SIZE_CM,
+  BOLA_NATAL_MIN_GUIDE_WIDTH_PX,
   BOLA_NATAL_MIN_SCALE_PERCENT,
   BOLA_NATAL_MIN_SIZE_CM,
   BOLA_NATAL_PRESET_CMS,
@@ -45,6 +48,10 @@ import {
   PolaroidFontFamily,
   PPCM,
   PPMM,
+  PRINT_SCALE_3X4_CAL_DEFAULT_PERCENT,
+  PRINT_SCALE_DEFAULT_PERCENT,
+  PRINT_SCALE_MAX_PERCENT,
+  PRINT_SCALE_MIN_PERCENT,
   SHEET_POLAROID_H,
   SHEET_POLAROID_W,
   SHEET_PORTRAIT_H,
@@ -53,6 +60,7 @@ import {
   computeBolaNatalMetrics,
   computeCustomLayoutMetrics,
   computeSheetGeometry,
+  getClampedPrintScalePercent,
   normalizeCustomConfig,
 } from '../utils/canvasRenderer';
 import { ensureGoogleFontLoaded } from '../utils/googleFonts';
@@ -296,6 +304,18 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const customMetrics = isCustom ? computeCustomLayoutMetrics(config) : null;
   const customGeom = isCustom ? computeSheetGeometry(config, 'custom') : null;
   const customFirstRect = customGeom?.photoRects[0] ?? null;
+  const printScalePercent = getClampedPrintScalePercent(config.printScalePercent);
+  const calibratedPhotoW = Math.round(spec.photoW * (printScalePercent / 100));
+  const calibratedPhotoH = Math.round(spec.photoH * (printScalePercent / 100));
+  const bolaGuideWidthPx = Math.max(
+    BOLA_NATAL_MIN_GUIDE_WIDTH_PX,
+    Math.min(
+      BOLA_NATAL_MAX_GUIDE_WIDTH_PX,
+      Number.isFinite(config.bolaGuideWidthPx)
+        ? config.bolaGuideWidthPx
+        : BOLA_NATAL_DEFAULT_GUIDE_WIDTH_PX
+    )
+  );
 
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     files: true,
@@ -2136,6 +2156,34 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               <AlignCenter className="w-3.5 h-3.5 text-amber-400" />
               <span>Centralizar na folha</span>
             </button>
+            <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+              <NumericSliderRow
+                label="Calibração / Escala de Impressão"
+                unit="%"
+                value={printScalePercent}
+                min={PRINT_SCALE_MIN_PERCENT}
+                max={PRINT_SCALE_MAX_PERCENT}
+                step={0.5}
+                decimals={1}
+                subLabel={`padrão ${PRINT_SCALE_DEFAULT_PERCENT}%`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    printScalePercent: Math.max(
+                      PRINT_SCALE_MIN_PERCENT,
+                      Math.min(PRINT_SCALE_MAX_PERCENT, Number(val.toFixed(1)))
+                    ),
+                  }))
+                }
+              />
+              <div className="rounded-lg bg-[#0B0D10] border border-[#232832] px-3 py-2 text-[11px] font-mono tabular-nums text-zinc-400 flex items-center justify-between gap-2">
+                <span>Saída calibrada</span>
+                <span className="text-amber-300 font-semibold">
+                  3×4 cm · {String(Number(printScalePercent.toFixed(1))).replace('.', ',')}% →{' '}
+                  {calibratedPhotoW}×{calibratedPhotoH} px
+                </span>
+              </div>
+            </div>
           </>
         ) : isCustom && customMetrics ? (
           <>
@@ -2533,6 +2581,35 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 }
               />
             )}
+            <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+              <NumericSliderRow
+                label="Calibração / Escala de Impressão"
+                unit="%"
+                value={printScalePercent}
+                min={PRINT_SCALE_MIN_PERCENT}
+                max={PRINT_SCALE_MAX_PERCENT}
+                step={0.5}
+                decimals={1}
+                subLabel={`padrão ${isCalMode ? PRINT_SCALE_3X4_CAL_DEFAULT_PERCENT : PRINT_SCALE_DEFAULT_PERCENT}%`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    printScalePercent: Math.max(
+                      PRINT_SCALE_MIN_PERCENT,
+                      Math.min(PRINT_SCALE_MAX_PERCENT, Number(val.toFixed(1)))
+                    ),
+                  }))
+                }
+              />
+              <div className="rounded-lg bg-[#0B0D10] border border-[#232832] px-3 py-2 text-[11px] font-mono tabular-nums text-zinc-400 flex items-center justify-between gap-2">
+                <span>Saída calibrada</span>
+                <span className="text-amber-300 font-semibold">
+                  {spec.labelShort} cm ·{' '}
+                  {String(Number(printScalePercent.toFixed(1))).replace('.', ',')}% →{' '}
+                  {calibratedPhotoW}×{calibratedPhotoH} px
+                </span>
+              </div>
+            </div>
           </>
         )}
 
@@ -2568,6 +2645,29 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               </button>
             ))}
           </div>
+          {isBolaNatal && config.cutLinesMode !== 'off' && (
+            <div className="pt-2">
+              <NumericSliderRow
+                label="Espessura da linha (guia)"
+                unit="px"
+                value={bolaGuideWidthPx}
+                min={BOLA_NATAL_MIN_GUIDE_WIDTH_PX}
+                max={BOLA_NATAL_MAX_GUIDE_WIDTH_PX}
+                step={1}
+                decimals={0}
+                subLabel={`padrão ${BOLA_NATAL_DEFAULT_GUIDE_WIDTH_PX} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    bolaGuideWidthPx: Math.max(
+                      BOLA_NATAL_MIN_GUIDE_WIDTH_PX,
+                      Math.min(BOLA_NATAL_MAX_GUIDE_WIDTH_PX, Math.round(val))
+                    ),
+                  }))
+                }
+              />
+            </div>
+          )}
         </div>
       </AccordionSection>
 
