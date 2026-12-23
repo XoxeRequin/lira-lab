@@ -940,32 +940,36 @@ export function renderSheetToCanvas(
         Math.min(
           BOLA_NATAL_MAX_GUIDE_WIDTH_PX,
           Number.isFinite(config.bolaGuideWidthPx)
-            ? config.bolaGuideWidthPx
+            ? Math.round(config.bolaGuideWidthPx)
             : BOLA_NATAL_DEFAULT_GUIDE_WIDTH_PX
         )
       );
-      const outerStrokeW = Math.max(baseWidth + 2, Math.round(baseWidth * 1.45));
-      const innerStrokeW = Math.max(1.5, Math.round(baseWidth * 0.65));
-      const dashLen = Math.max(18, Math.round(baseWidth * 2.8));
-      const gapLen = Math.max(14, Math.round(baseWidth * 2.0));
+      const outerStrokeW = Math.max(1, baseWidth);
+      const innerStrokeW =
+        outerStrokeW >= 3
+          ? Math.max(1, Math.round(outerStrokeW * 0.35))
+          : outerStrokeW === 2
+            ? 0.7
+            : 1;
+      const useDashOnInner = outerStrokeW === 1;
 
       geom.photoRects.forEach((rect) => {
         const cx = rect.x + rect.w / 2;
         const cy = rect.y + rect.h / 2;
         const r = rect.w / 2;
 
-        // Pass 1: light solid base ring (visible on dark/black backgrounds)
+        // Pass 1: continuous dark-gray outer border (width = E)
         ctx.beginPath();
         ctx.setLineDash([]);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.strokeStyle = '#262626';
         ctx.lineWidth = outerStrokeW;
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.stroke();
 
-        // Pass 2: dark graphite dashed ring on top (visible on light/white backgrounds)
+        // Pass 2: centered white core (forms dark / white / dark sandwich)
         ctx.beginPath();
-        ctx.setLineDash([dashLen, gapLen]);
-        ctx.strokeStyle = 'rgba(42, 42, 42, 0.92)';
+        ctx.setLineDash(useDashOnInner ? [12, 12] : []);
+        ctx.strokeStyle = useDashOnInner ? '#F5F5F5' : '#FFFFFF';
         ctx.lineWidth = innerStrokeW;
         ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.stroke();
