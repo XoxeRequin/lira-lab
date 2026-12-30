@@ -448,7 +448,7 @@ export const SVG_DEFAULT_3X4_CLIENTE_CONFIG: LayoutConfig = {
   gridGapHMm: 10 / PPMM, // 0.33 mm -> 10 px
   gridGapVMm: 8 / PPMM,  // 0.27 mm -> 8 px
   showMiniPhoto: false,
-  cutLinesMode: 'both',
+  cutLinesMode: 'preview',
   cornerCropMarksMode: 'both',
   printScalePercent: PRINT_SCALE_DEFAULT_PERCENT,
   clienteChaveiroMode: false,
