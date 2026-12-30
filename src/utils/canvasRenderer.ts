@@ -19,6 +19,16 @@ import {
   getModeGridSpec,
   getSheetDimensions,
   LayoutConfig,
+  MONTAGEM_DEFAULT_BG_BLUR_PX,
+  MONTAGEM_DEFAULT_BG_COLOR,
+  MONTAGEM_DEFAULT_BG_OPACITY,
+  MONTAGEM_DEFAULT_GAP_CM,
+  MONTAGEM_DEFAULT_SCALE_PERCENT,
+  MONTAGEM_MAX_BG_BLUR_PX,
+  MONTAGEM_MAX_GAP_CM,
+  MONTAGEM_MAX_SCALE_PERCENT,
+  MONTAGEM_MIN_SCALE_PERCENT,
+  MontagemPhotoItem,
   PHOTO_3X4_H,
   PHOTO_3X4_W,
   PolaroidBulkExportProgress,
@@ -263,6 +273,259 @@ export function getClampedPrintScalePercent(raw?: number): number {
       Number.isFinite(raw) ? (raw as number) : PRINT_SCALE_DEFAULT_PERCENT
     )
   );
+}
+
+export interface MontagemPlacement {
+  itemId: string;
+  index: number;
+  row: number;
+  col: number;
+  span: 1 | 2;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface MontagemLayoutMetrics {
+  sheetW: number;
+  sheetH: number;
+  cols: number;
+  rows: number;
+  totalSlots: number;
+  cellW: number;
+  cellH: number;
+  cellWCm: number;
+  cellHCm: number;
+  gapXPx: number;
+  gapYPx: number;
+  gapXCm: number;
+  gapYCm: number;
+  maxGapXCm: number;
+  maxGapYCm: number;
+  scalePercent: number;
+  placements: MontagemPlacement[];
+}
+
+function simulateMontagemRows(
+  cols: number,
+  items: Pick<MontagemPhotoItem, 'id' | 'span2'>[]
+): { rows: number; slots: Array<{ itemId: string; index: number; row: number; col: number; span: 1 | 2 }> } {
+  const slots: Array<{ itemId: string; index: number; row: number; col: number; span: 1 | 2 }> = [];
+  let row = 0;
+  let col = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const span: 1 | 2 = it.span2 && cols >= 2 ? 2 : 1;
+    if (span === 2 && col > cols - 2) {
+      row += 1;
+      col = 0;
+    }
+    slots.push({ itemId: it.id, index: i, row, col, span });
+    col += span;
+    if (col >= cols) {
+      col = 0;
+      row += 1;
+    }
+  }
+  const rows = slots.length === 0 ? 1 : Math.max(...slots.map((s) => s.row)) + 1;
+  return { rows, slots };
+}
+
+function pickOptimalMontagemCols(
+  totalSlots: number,
+  isLandscape: boolean,
+  hasSpan2: boolean
+): number {
+  const minCols = hasSpan2 ? 2 : 1;
+  if (totalSlots <= 1) return Math.max(minCols, 1);
+  if (totalSlots === 2) return isLandscape ? 2 : Math.max(minCols, 1);
+  if (totalSlots <= 4) return 2;
+  if (totalSlots <= 6) return isLandscape ? 3 : 2;
+  if (totalSlots <= 9) return 3;
+  if (totalSlots <= 12) return isLandscape ? 4 : 3;
+  const approx = Math.ceil(Math.sqrt(totalSlots));
+  return Math.max(minCols, isLandscape ? approx + 1 : approx);
+}
+
+export function computeMontagemLayoutMetrics(
+  config: LayoutConfig,
+  items: Pick<MontagemPhotoItem, 'id' | 'span2'>[]
+): MontagemLayoutMetrics {
+  const dims = getSheetDimensions('montagem', config.orientation, config.montagemSheetId);
+  const sheetW = dims.w;
+  const sheetH = dims.h;
+  const isLandscape = sheetW > sheetH;
+
+  const scalePercent = Math.max(
+    MONTAGEM_MIN_SCALE_PERCENT,
+    Math.min(
+      MONTAGEM_MAX_SCALE_PERCENT,
+      Number.isFinite(config.montagemScalePercent)
+        ? config.montagemScalePercent
+        : MONTAGEM_DEFAULT_SCALE_PERCENT
+    )
+  );
+  const factor = scalePercent / 100;
+
+  const hasSpan2 = items.some((it) => it.span2);
+  const totalSlots =
+    items.length === 0
+      ? 4
+      : items.reduce((sum, it) => sum + (it.span2 ? 2 : 1), 0);
+
+  let cols = 2;
+  let rows = 2;
+  let simulated: Array<{ itemId: string; index: number; row: number; col: number; span: 1 | 2 }> = [];
+
+  if (items.length === 0) {
+    cols = isLandscape ? 2 : 2;
+    rows = 2;
+    for (let i = 0; i < 4; i++) {
+      simulated.push({
+        itemId: `__empty_${i}`,
+        index: i,
+        row: Math.floor(i / 2),
+        col: i % 2,
+        span: 1,
+      });
+    }
+  } else {
+    cols = pickOptimalMontagemCols(totalSlots, isLandscape, hasSpan2);
+    const sim = simulateMontagemRows(cols, items);
+    rows = sim.rows;
+    simulated = sim.slots;
+  }
+
+  const maxGapXPx = Math.max(
+    0,
+    Math.min(Math.round(MONTAGEM_MAX_GAP_CM * PPCM), Math.floor((sheetW - cols * 80) / (cols + 1)))
+  );
+  const maxGapYPx = Math.max(
+    0,
+    Math.min(Math.round(MONTAGEM_MAX_GAP_CM * PPCM), Math.floor((sheetH - rows * 80) / (rows + 1)))
+  );
+
+  const rawGapXPx = Math.round(
+    (Number.isFinite(config.montagemGapXCm)
+      ? Math.max(0, config.montagemGapXCm)
+      : MONTAGEM_DEFAULT_GAP_CM) * PPCM
+  );
+  const rawGapYPx = Math.round(
+    (Number.isFinite(config.montagemGapYCm)
+      ? Math.max(0, config.montagemGapYCm)
+      : MONTAGEM_DEFAULT_GAP_CM) * PPCM
+  );
+
+  const gapXPx = Math.min(rawGapXPx, maxGapXPx);
+  const gapYPx = Math.min(rawGapYPx, maxGapYPx);
+
+  const usableW = Math.max(cols * 60, sheetW - (cols + 1) * gapXPx);
+  const usableH = Math.max(rows * 60, sheetH - (rows + 1) * gapYPx);
+
+  // Unscaled uniform cell dimensions (outer margin = spacing)
+  const rawCellW = usableW / cols;
+  const rawCellH = usableH / rows;
+
+  const cx = sheetW / 2;
+  const cy = sheetH / 2;
+
+  const placements: MontagemPlacement[] = simulated.map((slot) => {
+    const rawX = gapXPx + slot.col * (rawCellW + gapXPx);
+    const rawY = gapYPx + slot.row * (rawCellH + gapYPx);
+    const rawW = slot.span === 2 ? rawCellW * 2 + gapXPx : rawCellW;
+    const rawH = rawCellH;
+
+    return {
+      itemId: slot.itemId,
+      index: slot.index,
+      row: slot.row,
+      col: slot.col,
+      span: slot.span,
+      x: cx + (rawX - cx) * factor,
+      y: cy + (rawY - cy) * factor,
+      w: rawW * factor,
+      h: rawH * factor,
+    };
+  });
+
+  const cellW = rawCellW * factor;
+  const cellH = rawCellH * factor;
+
+  return {
+    sheetW,
+    sheetH,
+    cols,
+    rows,
+    totalSlots,
+    cellW,
+    cellH,
+    cellWCm: cellW / PPCM,
+    cellHCm: cellH / PPCM,
+    gapXPx,
+    gapYPx,
+    gapXCm: gapXPx / PPCM,
+    gapYCm: gapYPx / PPCM,
+    maxGapXCm: maxGapXPx / PPCM,
+    maxGapYCm: maxGapYPx / PPCM,
+    scalePercent,
+    placements,
+  };
+}
+
+function drawBlurredBackgroundCover(
+  ctx: CanvasRenderingContext2D,
+  img: CanvasImageSource,
+  targetW: number,
+  targetH: number,
+  blurPx: number,
+  opacityPercent: number
+) {
+  const { w: srcW, h: srcH } = getSourceDimensions(img);
+  if (!srcW || !srcH || targetW <= 0 || targetH <= 0) return;
+
+  const alpha = Math.max(0, Math.min(1, opacityPercent / 100));
+  if (alpha <= 0) return;
+
+  const safeBlur = Math.max(
+    0,
+    Math.min(MONTAGEM_MAX_BG_BLUR_PX, Number.isFinite(blurPx) ? blurPx : MONTAGEM_DEFAULT_BG_BLUR_PX)
+  );
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  if (safeBlur <= 0.01) {
+    drawImageCover(ctx, img, srcW, srcH, 0, 0, targetW, targetH);
+    ctx.restore();
+    return;
+  }
+
+  // Render on a fixed normalized offscreen resolution so preview & 300 ppcm export
+  // produce identical Gaussian blur strength without slow full-res convolution.
+  const refLong = 900;
+  const refScale = refLong / Math.max(targetW, targetH);
+  const offW = Math.max(1, Math.round(targetW * refScale));
+  const offH = Math.max(1, Math.round(targetH * refScale));
+  const effectiveBlur = safeBlur * (refLong / 1000);
+  const pad = Math.ceil(effectiveBlur * 2.5);
+
+  const off = document.createElement('canvas');
+  off.width = offW;
+  off.height = offH;
+  const octx = off.getContext('2d');
+  if (octx) {
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    octx.filter = `blur(${effectiveBlur.toFixed(1)}px)`;
+    drawImageCover(octx, img, srcW, srcH, -pad, -pad, offW + pad * 2, offH + pad * 2);
+    octx.filter = 'none';
+    ctx.drawImage(off, 0, 0, targetW, targetH);
+  } else {
+    drawImageCover(ctx, img, srcW, srcH, 0, 0, targetW, targetH);
+  }
+
+  ctx.restore();
 }
 
 export function computeSheetGeometry(
@@ -760,6 +1023,8 @@ export interface RenderOptions {
   clientePhotoBCroppedImg?: CanvasImageSource | null;
   clientePhotoBTransform?: { zoom: number; offset: { x: number; y: number } } | null;
   clienteSwapCounts?: boolean;
+  montagemItems?: MontagemPhotoItem[];
+  montagemBgImg?: CanvasImageSource | null;
   calendarImg: CanvasImageSource | null;
   isExport: boolean;
   isDraggingMini?: boolean;
@@ -795,6 +1060,8 @@ export function renderSheetToCanvas(
     clientePhotoBCroppedImg = null,
     clientePhotoBTransform = null,
     clienteSwapCounts = config.clienteSwapCounts,
+    montagemItems = [],
+    montagemBgImg = null,
     calendarImg,
     isExport,
     isDraggingMini,
@@ -806,13 +1073,18 @@ export function renderSheetToCanvas(
   const isBolaNatal = mode === 'bola_natal';
   const isCliente = mode === '3x4_cliente';
   const isCustom = mode === 'custom';
+  const isMontagem = mode === 'montagem';
   const isChaveiro = isCliente && Boolean(config.clienteChaveiroMode);
   const isCropMode = isPolaroid || isBolaNatal || isCliente || isCustom;
   const isLandscape =
-    !isBolaNatal && !isCliente && !isCustom && config.orientation === 'landscape';
+    !isBolaNatal && !isCliente && !isCustom && !isMontagem && config.orientation === 'landscape';
   const hasCalendar = mode === '3x4_cal';
   const spec = getModeGridSpec(mode);
-  const dims = getSheetDimensions(mode, config.orientation, config.customSheetId);
+  const dims = getSheetDimensions(
+    mode,
+    config.orientation,
+    isMontagem ? config.montagemSheetId : config.customSheetId
+  );
 
   const targetW = dims.w;
   const targetH = dims.h;
@@ -833,8 +1105,73 @@ export function renderSheetToCanvas(
   if (renderScale !== 1) {
     ctx.scale(renderScale, renderScale);
   }
-  ctx.fillStyle = config.sheetBgColor || '#FFFFFF';
+  ctx.fillStyle = isMontagem
+    ? config.montagemBgColor || MONTAGEM_DEFAULT_BG_COLOR
+    : config.sheetBgColor || '#FFFFFF';
   ctx.fillRect(0, 0, targetW, targetH);
+
+  // Special full-canvas collage branch for Montagem Personalizada
+  if (isMontagem) {
+    if (montagemBgImg) {
+      drawBlurredBackgroundCover(
+        ctx,
+        montagemBgImg,
+        targetW,
+        targetH,
+        config.montagemBgBlurPx,
+        config.montagemBgOpacity ?? MONTAGEM_DEFAULT_BG_OPACITY
+      );
+    }
+
+    const mMetrics = computeMontagemLayoutMetrics(config, montagemItems);
+
+    mMetrics.placements.forEach((p, idx) => {
+      const item = montagemItems.length > 0 ? montagemItems[p.index] : null;
+      if (item) {
+        const { w: sw, h: sh } = getSourceDimensions(item.sourceImg);
+        drawImageWithAspectTransform(
+          ctx,
+          item.sourceImg,
+          sw,
+          sh,
+          p.x,
+          p.y,
+          p.w,
+          p.h,
+          item.cropZoom,
+          item.cropOffset
+        );
+      } else if (!isExport) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(241, 245, 249, 0.72)';
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.strokeStyle = 'rgba(100, 116, 139, 0.65)';
+        ctx.lineWidth = Math.max(4, Math.round(Math.max(targetW, targetH) * 0.0014));
+        ctx.setLineDash([20, 14]);
+        ctx.strokeRect(p.x + 2, p.y + 2, p.w - 4, p.h - 4);
+        ctx.setLineDash([]);
+
+        const fontSize = Math.max(36, Math.round(Math.min(p.w, p.h) * 0.075));
+        ctx.fillStyle = '#475569';
+        ctx.font = `600 ${fontSize}px "Plus Jakarta Sans", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`Foto #${idx + 1}`, p.x + p.w / 2, p.y + p.h / 2 - fontSize * 0.55);
+
+        ctx.fillStyle = '#64748B';
+        ctx.font = `500 ${Math.round(fontSize * 0.6)}px "JetBrains Mono", monospace`;
+        ctx.fillText(
+          `${(p.w / PPCM).toFixed(1).replace('.', ',')}×${(p.h / PPCM).toFixed(1).replace('.', ',')} cm`,
+          p.x + p.w / 2,
+          p.y + p.h / 2 + fontSize * 0.5
+        );
+        ctx.restore();
+      }
+    });
+
+    ctx.restore();
+    return;
+  }
 
   // Rotate coordinate space if Landscape
   if (isLandscape) {
@@ -1285,7 +1622,9 @@ export function formatExportFilename(
               ? '3x4_cliente_10x15'
               : mode === 'custom'
                 ? `personalizada_${customSheetId || '10x15'}`
-                : '3x4_calendario';
+                : mode === 'montagem'
+                  ? `montagem_${customSheetId || '10x15'}`
+                  : '3x4_calendario';
   return `${prefix}_${yyyy}-${mm}-${dd}_${hh}-${min}.jpg`;
 }
 
@@ -1305,6 +1644,8 @@ export function exportSheetAsJpeg(options: {
   polaroidCropTransform?: { zoom: number; offset: { x: number; y: number } } | null;
   clientePhotoBImg?: CanvasImageSource | null;
   clientePhotoBCroppedImg?: CanvasImageSource | null;
+  montagemItems?: MontagemPhotoItem[];
+  montagemBgImg?: CanvasImageSource | null;
   calendarImg: CanvasImageSource | null;
 }): { filename: string; bytes: number; width: number; height: number } {
   const offscreen = document.createElement('canvas');
@@ -1316,6 +1657,8 @@ export function exportSheetAsJpeg(options: {
     polaroidCropTransform: options.polaroidCropTransform,
     clientePhotoBImg: options.clientePhotoBImg,
     clientePhotoBCroppedImg: options.clientePhotoBCroppedImg,
+    montagemItems: options.montagemItems,
+    montagemBgImg: options.montagemBgImg,
     calendarImg: options.calendarImg,
     isExport: true,
   });
@@ -1334,7 +1677,7 @@ export function exportSheetAsJpeg(options: {
   const filename = formatExportFilename(
     options.mode,
     new Date(),
-    options.config.customSheetId
+    options.mode === 'montagem' ? options.config.montagemSheetId : options.config.customSheetId
   );
 
   const link = document.createElement('a');

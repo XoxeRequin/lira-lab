@@ -18,6 +18,7 @@ import {
   getDefaultConfigForMode,
   getModeGridSpec,
   LayoutConfig,
+  MontagemPhotoItem,
   PolaroidBulkExportProgress,
   PolaroidBulkItem,
   PRINT_SCALE_MAX_PERCENT,
@@ -27,6 +28,7 @@ import {
 } from './types/layout';
 import {
   buildBulkItemLayoutConfig,
+  computeMontagemLayoutMetrics,
   createDefaultCalendar2027Canvas,
   createSamplePortraitCanvas,
   drawImageWithAspectTransform,
@@ -236,6 +238,7 @@ function readAllInitialConfigs(): Record<EditorMode, LayoutConfig> {
     bola_natal: readStoredConfigForMode('bola_natal'),
     '3x4_cliente': readStoredConfigForMode('3x4_cliente'),
     custom: readStoredConfigForMode('custom'),
+    montagem: readStoredConfigForMode('montagem'),
   };
 }
 
@@ -297,10 +300,10 @@ export default function App() {
             // Ignore storage access errors
           }
         }
-        if (mode === 'custom') {
+        if (mode === 'custom' || mode === 'montagem') {
           try {
             localStorage.setItem(
-              STORAGE_KEYS.presetForMode('custom'),
+              STORAGE_KEYS.presetForMode(mode),
               JSON.stringify(nextModeConfig)
             );
           } catch {
@@ -351,7 +354,7 @@ export default function App() {
 
   const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const [cropTargetMode, setCropTargetMode] = useState<
-    'polaroid' | 'bola_natal' | 'cliente_a' | 'cliente_b' | 'custom'
+    'polaroid' | 'bola_natal' | 'cliente_a' | 'cliente_b' | 'custom' | 'montagem'
   >('polaroid');
 
   // Bulk mode states (isolated per mode so switching modes preserves batches)
@@ -365,12 +368,23 @@ export default function App() {
   const [bulkExportProgress, setBulkExportProgress] =
     useState<PolaroidBulkExportProgress | null>(null);
 
+  // Montagem Personalizada states
+  const [montagemItems, setMontagemItems] = useState<MontagemPhotoItem[]>([]);
+  const [montagemBgImg, setMontagemBgImg] = useState<CanvasImageSource | null>(null);
+  const [montagemBgName, setMontagemBgName] = useState<string | null>(null);
+  const [montagemBgPreviewUrl, setMontagemBgPreviewUrl] = useState<string | null>(null);
+  const [cropTargetMontagemId, setCropTargetMontagemId] = useState<string | null>(null);
+
   const bulkItemsRef = useRef<PolaroidBulkItem[]>([]);
   bulkItemsRef.current = polaroidBulkItems;
   const bolaBulkItemsRef = useRef<PolaroidBulkItem[]>([]);
   bolaBulkItemsRef.current = bolaBulkItems;
   const chaveiroBulkItemsRef = useRef<ChaveiroBulkItem[]>([]);
   chaveiroBulkItemsRef.current = chaveiroBulkItems;
+  const montagemItemsRef = useRef<MontagemPhotoItem[]>([]);
+  montagemItemsRef.current = montagemItems;
+  const montagemBgUrlRef = useRef<string | null>(null);
+  montagemBgUrlRef.current = montagemBgPreviewUrl;
 
   useEffect(() => {
     return () => {
@@ -381,6 +395,10 @@ export default function App() {
         safeRevokeBlobUrl(it.photoA?.objectUrl);
         safeRevokeBlobUrl(it.photoB?.objectUrl);
       });
+      montagemItemsRef.current.forEach((it) => {
+        safeRevokeBlobUrl(it.objectUrl);
+      });
+      safeRevokeBlobUrl(montagemBgUrlRef.current);
     };
   }, []);
 
@@ -1126,6 +1144,151 @@ export default function App() {
     [mode]
   );
 
+  // Montagem Personalizada handlers
+  const handleSelectMontagemFiles = useCallback(
+    async (files: File[]) => {
+      const imageFiles = files.filter((f) => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+
+      const settled = await Promise.allSettled(
+        imageFiles.map(async (file): Promise<MontagemPhotoItem> => {
+          const objectUrl = URL.createObjectURL(file);
+          try {
+            const img = await loadImageFromUrl(objectUrl);
+            const w = img.naturalWidth || img.width;
+            const h = img.naturalHeight || img.height;
+            return {
+              id: `mtg_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+              fileName: file.name,
+              sourceImg: img,
+              sourceDimensions: { w, h },
+              objectUrl,
+              croppedPreviewUrl: null,
+              cropZoom: 1,
+              cropOffset: { x: 0, y: 0 },
+              span2: false,
+            };
+          } catch (err) {
+            safeRevokeBlobUrl(objectUrl);
+            throw err;
+          }
+        })
+      );
+
+      const created: MontagemPhotoItem[] = [];
+      for (const res of settled) {
+        if (res.status === 'fulfilled') created.push(res.value);
+      }
+      if (created.length === 0) {
+        showToast('Não foi possível ler as imagens selecionadas.');
+        return;
+      }
+
+      const nextList = [...montagemItemsRef.current, ...created];
+      const nextMetrics = computeMontagemLayoutMetrics(configsByMode.montagem, nextList);
+      const createdWithCover = created.map((it) => {
+        const placement = nextMetrics.placements.find((p) => p.itemId === it.id);
+        const tw = placement ? placement.w : nextMetrics.cellW;
+        const th = placement ? placement.h : nextMetrics.cellH;
+        return {
+          ...it,
+          cropZoom: getAspectCoverZoom(it.sourceDimensions.w, it.sourceDimensions.h, tw, th),
+        };
+      });
+
+      setMontagemItems((prev) => [...prev, ...createdWithCover]);
+      showToast(
+        `${createdWithCover.length} ${createdWithCover.length === 1 ? 'foto adicionada' : 'fotos adicionadas'} à Montagem.`
+      );
+    },
+    [configsByMode.montagem, showToast]
+  );
+
+  const handleRemoveMontagemItem = useCallback(
+    (id: string) => {
+      const target = montagemItemsRef.current.find((it) => it.id === id);
+      if (target) safeRevokeBlobUrl(target.objectUrl);
+      setMontagemItems((prev) => prev.filter((it) => it.id !== id));
+      if (cropTargetMontagemId === id) {
+        setIsCropModalOpen(false);
+        setCropTargetMontagemId(null);
+      }
+    },
+    [cropTargetMontagemId]
+  );
+
+  const handleClearMontagemItems = useCallback(() => {
+    montagemItemsRef.current.forEach((it) => safeRevokeBlobUrl(it.objectUrl));
+    setMontagemItems([]);
+    setCropTargetMontagemId(null);
+    if (cropTargetMode === 'montagem') setIsCropModalOpen(false);
+    showToast('Fotos da Montagem limpas.');
+  }, [cropTargetMode, showToast]);
+
+  const handleReorderMontagemItems = useCallback((fromIndex: number, toIndex: number) => {
+    setMontagemItems((prev) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length ||
+        fromIndex === toIndex
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved);
+      return next;
+    });
+  }, []);
+
+  const handleOpenMontagemCrop = useCallback((id: string) => {
+    setCropTargetMontagemId(id);
+    setCropTargetBulkId(null);
+    setCropTargetMode('montagem');
+    setIsCropModalOpen(true);
+  }, []);
+
+  const handleToggleMontagemSpan2 = useCallback(
+    (nextSpan2: boolean) => {
+      if (!cropTargetMontagemId) return;
+      setMontagemItems((prev) =>
+        prev.map((it) =>
+          it.id === cropTargetMontagemId
+            ? { ...it, span2: nextSpan2, cropOffset: { x: 0, y: 0 } }
+            : it
+        )
+      );
+    },
+    [cropTargetMontagemId]
+  );
+
+  const handleSelectMontagemBgFile = useCallback(
+    async (file: File) => {
+      const objectUrl = URL.createObjectURL(file);
+      try {
+        const img = await loadImageFromUrl(objectUrl);
+        safeRevokeBlobUrl(montagemBgUrlRef.current);
+        setMontagemBgImg(img);
+        setMontagemBgName(file.name);
+        setMontagemBgPreviewUrl(objectUrl);
+        showToast(`Foto de fundo "${file.name}" aplicada à Montagem.`);
+      } catch {
+        safeRevokeBlobUrl(objectUrl);
+        showToast('Não foi possível ler a imagem de fundo.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleClearMontagemBg = useCallback(() => {
+    safeRevokeBlobUrl(montagemBgUrlRef.current);
+    setMontagemBgImg(null);
+    setMontagemBgName(null);
+    setMontagemBgPreviewUrl(null);
+  }, []);
+
   const handleLoadSamplePhoto = useCallback(() => {
     const sample = createSamplePortraitCanvas(mode);
     const spec = getModeGridSpec(mode);
@@ -1306,9 +1469,29 @@ export default function App() {
         setCustomCropThumbUrl(generateCropThumbDataUrl(cropped));
         setIsCropModalOpen(false);
         showToast('Recorte proporcional aplicado à Cartela Personalizada.');
+        return;
+      }
+
+      if (cropTargetMode === 'montagem' && cropTargetMontagemId) {
+        const thumbUrl = generateCropThumbDataUrl(cropped);
+        setMontagemItems((prev) =>
+          prev.map((it) =>
+            it.id === cropTargetMontagemId
+              ? {
+                  ...it,
+                  cropZoom: cropState.zoom,
+                  cropOffset: cropState.offset,
+                  ...(thumbUrl ? { croppedPreviewUrl: thumbUrl } : {}),
+                }
+              : it
+          )
+        );
+        setIsCropModalOpen(false);
+        setCropTargetMontagemId(null);
+        showToast('Recorte aplicado à foto da Montagem.');
       }
     },
-    [cropTargetBulkId, cropTargetMode, showToast]
+    [cropTargetBulkId, cropTargetMode, cropTargetMontagemId, showToast]
   );
 
   const handleSelectCalendarFile = useCallback(
@@ -1476,10 +1659,10 @@ export default function App() {
         // Ignore storage access errors
       }
     }
-    if (mode === 'custom') {
+    if (mode === 'custom' || mode === 'montagem') {
       try {
         localStorage.setItem(
-          STORAGE_KEYS.presetForMode('custom'),
+          STORAGE_KEYS.presetForMode(mode),
           JSON.stringify(base)
         );
       } catch {
@@ -1492,7 +1675,8 @@ export default function App() {
         ...prevAll,
         [mode]: {
           ...base,
-          orientation: mode === 'custom' ? base.orientation : cur.orientation,
+          orientation:
+            mode === 'custom' || mode === 'montagem' ? base.orientation : cur.orientation,
           polaroidCaption: mode === 'polaroid' ? cur.polaroidCaption : base.polaroidCaption,
           calNaturalAspect:
             mode === '3x4_cal'
@@ -1650,6 +1834,20 @@ export default function App() {
       return;
     }
 
+    if (mode === 'montagem') {
+      const result = exportSheetAsJpeg({
+        mode: 'montagem',
+        config,
+        photoImg: null,
+        montagemItems,
+        montagemBgImg,
+        calendarImg: null,
+      });
+      setLastExport(result);
+      showToast(`Exportado: ${result.filename}`);
+      return;
+    }
+
     const result = exportSheetAsJpeg({
       mode,
       config:
@@ -1670,6 +1868,8 @@ export default function App() {
     chaveiroBulkItems,
     polaroidBulkItems,
     bolaBulkItems,
+    montagemItems,
+    montagemBgImg,
     mode,
     config,
     photoImg,
@@ -1732,34 +1932,55 @@ export default function App() {
         })()
       : null;
 
-  const cropModalSourceImg = cropTargetChaveiroSlot
-    ? cropTargetChaveiroSlot.sourceImg
-    : cropTargetBulkItem
-      ? cropTargetBulkItem.sourceImg
-      : cropTargetMode === 'cliente_b'
-        ? clienteBImg
-        : photoImg;
-  const cropModalFileName = cropTargetChaveiroSlot
-    ? cropTargetChaveiroSlot.fileName
-    : cropTargetBulkItem
-      ? cropTargetBulkItem.fileName
-      : cropTargetMode === 'cliente_b'
-        ? clienteBName
-        : photoName;
-  const cropModalInitialZoom = cropTargetChaveiroSlot
-    ? cropTargetChaveiroSlot.cropZoom
-    : cropTargetBulkItem
-      ? cropTargetBulkItem.cropZoom
-      : cropTargetMode === 'custom'
-        ? customCropState?.zoom
-        : undefined;
-  const cropModalInitialOffset = cropTargetChaveiroSlot
-    ? cropTargetChaveiroSlot.cropOffset
-    : cropTargetBulkItem
-      ? cropTargetBulkItem.cropOffset
-      : cropTargetMode === 'custom'
-        ? customCropState?.offset
-        : undefined;
+  const cropTargetMontagemItem =
+    cropTargetMode === 'montagem' && cropTargetMontagemId
+      ? montagemItems.find((it) => it.id === cropTargetMontagemId) ?? null
+      : null;
+  const cropMontagemMetrics =
+    cropTargetMode === 'montagem'
+      ? computeMontagemLayoutMetrics(configsByMode.montagem, montagemItems)
+      : null;
+  const cropMontagemPlacement =
+    cropMontagemMetrics && cropTargetMontagemId
+      ? cropMontagemMetrics.placements.find((p) => p.itemId === cropTargetMontagemId) ?? null
+      : null;
+
+  const cropModalSourceImg = cropTargetMontagemItem
+    ? cropTargetMontagemItem.sourceImg
+    : cropTargetChaveiroSlot
+      ? cropTargetChaveiroSlot.sourceImg
+      : cropTargetBulkItem
+        ? cropTargetBulkItem.sourceImg
+        : cropTargetMode === 'cliente_b'
+          ? clienteBImg
+          : photoImg;
+  const cropModalFileName = cropTargetMontagemItem
+    ? cropTargetMontagemItem.fileName
+    : cropTargetChaveiroSlot
+      ? cropTargetChaveiroSlot.fileName
+      : cropTargetBulkItem
+        ? cropTargetBulkItem.fileName
+        : cropTargetMode === 'cliente_b'
+          ? clienteBName
+          : photoName;
+  const cropModalInitialZoom = cropTargetMontagemItem
+    ? cropTargetMontagemItem.cropZoom
+    : cropTargetChaveiroSlot
+      ? cropTargetChaveiroSlot.cropZoom
+      : cropTargetBulkItem
+        ? cropTargetBulkItem.cropZoom
+        : cropTargetMode === 'custom'
+          ? customCropState?.zoom
+          : undefined;
+  const cropModalInitialOffset = cropTargetMontagemItem
+    ? cropTargetMontagemItem.cropOffset
+    : cropTargetChaveiroSlot
+      ? cropTargetChaveiroSlot.cropOffset
+      : cropTargetBulkItem
+        ? cropTargetBulkItem.cropOffset
+        : cropTargetMode === 'custom'
+          ? customCropState?.offset
+          : undefined;
 
   const handleOpenSingleCrop = useCallback(() => {
     if (mode === 'bola_natal' || mode === 'polaroid') {
@@ -1798,7 +2019,7 @@ export default function App() {
         mode={mode}
         onSelectMode={handleSelectMode}
         orientation={config.orientation}
-        customSheetId={config.customSheetId}
+        customSheetId={mode === 'montagem' ? config.montagemSheetId : config.customSheetId}
         isPolaroidBulk={isActiveBulk}
         bulkCount={activeBulkCount}
         bulkExportProgress={bulkExportProgress}
@@ -1848,6 +2069,16 @@ export default function App() {
           onOpenChaveiroBulkCrop={handleOpenChaveiroBulkCrop}
           onReplaceChaveiroSlotFile={handleReplaceChaveiroSlotFile}
           onToggleChaveiroBulkSwap={handleToggleChaveiroBulkSwap}
+          montagemItems={montagemItems}
+          onSelectMontagemFiles={handleSelectMontagemFiles}
+          onRemoveMontagemItem={handleRemoveMontagemItem}
+          onClearMontagemItems={handleClearMontagemItems}
+          onReorderMontagemItems={handleReorderMontagemItems}
+          onOpenMontagemCrop={handleOpenMontagemCrop}
+          montagemBgName={montagemBgName}
+          montagemBgPreviewUrl={montagemBgPreviewUrl}
+          onSelectMontagemBgFile={handleSelectMontagemBgFile}
+          onClearMontagemBg={handleClearMontagemBg}
           calendarName={calendarName}
           isCustomCalendar={isCustomCalendar}
           onSelectCalendarFile={handleSelectCalendarFile}
@@ -1881,6 +2112,10 @@ export default function App() {
           onOpenClienteCrop={handleOpenClienteCrop}
           customCropTransform={activeCustomCropTransform}
           onOpenCustomCrop={handleOpenSingleCrop}
+          montagemItems={montagemItems}
+          montagemBgImg={montagemBgImg}
+          onSelectMontagemFiles={handleSelectMontagemFiles}
+          onOpenMontagemCrop={handleOpenMontagemCrop}
           bulkExportProgress={bulkExportProgress}
           onSelectPhotoFile={handleSelectPhotoFile}
           onSelectPhotoFiles={handleSelectPhotoFiles}
@@ -1897,12 +2132,16 @@ export default function App() {
             ? { w: 3, h: 4 }
             : cropTargetMode === 'custom'
               ? { w: config.customPhotoWCm, h: config.customPhotoHCm }
-              : { w: 1, h: 1 }
+              : cropTargetMode === 'montagem' && cropMontagemPlacement
+                ? { w: cropMontagemPlacement.w, h: cropMontagemPlacement.h }
+                : { w: 1, h: 1 }
         }
         aspectLabel={
           cropTargetMode === 'custom'
             ? `${String(Number(config.customPhotoWCm.toFixed(2))).replace('.', ',')}×${String(Number(config.customPhotoHCm.toFixed(2))).replace('.', ',')} cm`
-            : undefined
+            : cropTargetMode === 'montagem' && cropMontagemPlacement
+              ? `${(cropMontagemPlacement.w / 300).toFixed(1).replace('.', ',')}×${(cropMontagemPlacement.h / 300).toFixed(1).replace('.', ',')} cm${cropMontagemPlacement.span === 2 ? ' (2×)' : ''}`
+              : undefined
         }
         title={
           cropTargetMode === 'cliente_a'
@@ -1913,17 +2152,22 @@ export default function App() {
               ? 'Recorte 3:4 — Foto B (Chaveiro)'
               : cropTargetMode === 'custom'
                 ? 'Recorte Proporcional (Cartela Personalizada)'
-                : cropTargetMode === 'bola_natal'
-                  ? 'Recorte Quadrado 1:1 (Bola de Natal)'
-                  : 'Recorte Quadrado 1:1 (Polaroid)'
+                : cropTargetMode === 'montagem'
+                  ? `Recorte da Foto #${cropMontagemPlacement ? cropMontagemPlacement.index + 1 : 1} (Montagem)`
+                  : cropTargetMode === 'bola_natal'
+                    ? 'Recorte Quadrado 1:1 (Bola de Natal)'
+                    : 'Recorte Quadrado 1:1 (Polaroid)'
         }
         sourceImg={cropModalSourceImg}
         fileName={cropModalFileName}
         initialZoom={cropModalInitialZoom}
         initialOffset={cropModalInitialOffset}
+        span2Enabled={cropTargetMontagemItem?.span2}
+        onToggleSpan2={cropTargetMode === 'montagem' ? handleToggleMontagemSpan2 : undefined}
         onCancel={() => {
           setIsCropModalOpen(false);
           setCropTargetBulkId(null);
+          setCropTargetMontagemId(null);
         }}
         onConfirm={handleConfirmPolaroidCrop}
       />

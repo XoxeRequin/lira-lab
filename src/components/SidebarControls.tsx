@@ -9,7 +9,10 @@ import {
   CopyCheck,
   Crop,
   Grid3X3,
+  GripVertical,
+  Image as ImageIcon,
   Layers,
+  Palette,
   Plus,
   RotateCcw,
   Save,
@@ -40,6 +43,15 @@ import {
   getModeGridSpec,
   getSheetDimensions,
   LayoutConfig,
+  MONTAGEM_DEFAULT_BG_BLUR_PX,
+  MONTAGEM_DEFAULT_BG_COLOR,
+  MONTAGEM_DEFAULT_BG_OPACITY,
+  MONTAGEM_DEFAULT_SCALE_PERCENT,
+  MONTAGEM_MAX_BG_BLUR_PX,
+  MONTAGEM_MAX_SCALE_PERCENT,
+  MONTAGEM_MIN_SCALE_PERCENT,
+  MONTAGEM_PASTEL_SWATCHES,
+  MontagemPhotoItem,
   Orientation,
   POLAROID_ALL_PRELOADED_FONTS,
   POLAROID_EXTRA_FONTS,
@@ -59,6 +71,7 @@ import {
 import {
   computeBolaNatalMetrics,
   computeCustomLayoutMetrics,
+  computeMontagemLayoutMetrics,
   computeSheetGeometry,
   getClampedPrintScalePercent,
   normalizeCustomConfig,
@@ -105,6 +118,17 @@ interface SidebarControlsProps {
   onReplaceChaveiroSlotFile?: (id: string, slot: 'A' | 'B', file: File) => void;
   onClearChaveiroSlot?: (id: string, slot: 'A' | 'B') => void;
   onToggleChaveiroBulkSwap?: (id: string) => void;
+  // Montagem Personalizada props
+  montagemItems?: MontagemPhotoItem[];
+  onSelectMontagemFiles?: (files: File[]) => void;
+  onRemoveMontagemItem?: (id: string) => void;
+  onClearMontagemItems?: () => void;
+  onReorderMontagemItems?: (fromIndex: number, toIndex: number) => void;
+  onOpenMontagemCrop?: (id: string) => void;
+  montagemBgName?: string | null;
+  montagemBgPreviewUrl?: string | null;
+  onSelectMontagemBgFile?: (file: File) => void;
+  onClearMontagemBg?: () => void;
   calendarName: string | null;
   isCustomCalendar: boolean;
   onSelectCalendarFile: (file: File) => void;
@@ -252,6 +276,16 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onReplaceChaveiroSlotFile,
   onClearChaveiroSlot,
   onToggleChaveiroBulkSwap,
+  montagemItems = [],
+  onSelectMontagemFiles,
+  onRemoveMontagemItem,
+  onClearMontagemItems,
+  onReorderMontagemItems,
+  onOpenMontagemCrop,
+  montagemBgName = null,
+  montagemBgPreviewUrl = null,
+  onSelectMontagemBgFile,
+  onClearMontagemBg,
   calendarName,
   isCustomCalendar,
   onSelectCalendarFile,
@@ -264,6 +298,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const isBolaNatal = mode === 'bola_natal';
   const isClienteMode = mode === '3x4_cliente';
   const isCustom = mode === 'custom';
+  const isMontagem = mode === 'montagem';
   const isChaveiroMode = isClienteMode && config.clienteChaveiroMode;
   const isFixedPortraitMode = isBolaNatal || isClienteMode;
   const isSquareCropMode = isPolaroid || isBolaNatal;
@@ -288,7 +323,11 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     selectedChaveiroIndex >= 0 ? chaveiroBulkItems[selectedChaveiroIndex] : null;
 
   const spec = getModeGridSpec(mode);
-  const dims = getSheetDimensions(mode, config.orientation, config.customSheetId);
+  const dims = getSheetDimensions(
+    mode,
+    config.orientation,
+    isMontagem ? config.montagemSheetId : config.customSheetId
+  );
   const totalPhotos = spec.cols * spec.rows;
   const bolaMetrics = isBolaNatal
     ? computeBolaNatalMetrics(
@@ -304,6 +343,9 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const customMetrics = isCustom ? computeCustomLayoutMetrics(config) : null;
   const customGeom = isCustom ? computeSheetGeometry(config, 'custom') : null;
   const customFirstRect = customGeom?.photoRects[0] ?? null;
+  const montagemMetrics = isMontagem
+    ? computeMontagemLayoutMetrics(config, montagemItems)
+    : null;
   const printScalePercent = getClampedPrintScalePercent(config.printScalePercent);
   const calibratedPhotoW = Math.round(spec.photoW * (printScalePercent / 100));
   const calibratedPhotoH = Math.round(spec.photoH * (printScalePercent / 100));
@@ -321,6 +363,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     files: true,
     caption: true,
     grid: true,
+    bg: true,
     calendar: false,
     mini: true,
     presets: true,
@@ -328,6 +371,9 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 
   const [photoDragOver, setPhotoDragOver] = useState(false);
   const [photoBDragOver, setPhotoBDragOver] = useState(false);
+  const [montagemBgDragOver, setMontagemBgDragOver] = useState(false);
+  const [dragMontagemIdx, setDragMontagemIdx] = useState<number | null>(null);
+  const [dragOverMontagemIdx, setDragOverMontagemIdx] = useState<number | null>(null);
   const [calDragOver, setCalDragOver] = useState(false);
   const [customFontInput, setCustomFontInput] = useState('');
   const [isLoadingCustomFont, setIsLoadingCustomFont] = useState(false);
@@ -338,6 +384,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   const [styleAppliedMsg, setStyleAppliedMsg] = useState<string | null>(null);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const montagemBgInputRef = useRef<HTMLInputElement>(null);
   const photoReplaceInputRef = useRef<HTMLInputElement>(null);
   const photoBInputRef = useRef<HTMLInputElement>(null);
   const chaveiroSlotAInputRef = useRef<HTMLInputElement>(null);
@@ -449,7 +496,9 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
       f.type.startsWith('image/')
     );
     if (files.length === 0) return;
-    if (isSquareCropMode && onSelectPhotoFiles) {
+    if (isMontagem && onSelectMontagemFiles) {
+      onSelectMontagemFiles(files);
+    } else if (isSquareCropMode && onSelectPhotoFiles) {
       onSelectPhotoFiles(files);
     } else {
       onSelectPhotoFile(files[0]);
@@ -487,18 +536,31 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
       <input
         ref={photoInputRef}
         type="file"
-        multiple={isSquareCropMode}
+        multiple={isSquareCropMode || isMontagem}
         accept="image/jpeg,image/png,image/webp"
         className="hidden"
         onChange={(e) => {
           const files = e.target.files ? Array.from(e.target.files) : [];
           if (files.length > 0) {
-            if (isSquareCropMode && onSelectPhotoFiles) {
+            if (isMontagem && onSelectMontagemFiles) {
+              onSelectMontagemFiles(files);
+            } else if (isSquareCropMode && onSelectPhotoFiles) {
               onSelectPhotoFiles(files);
             } else {
               onSelectPhotoFile(files[0]);
             }
           }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={montagemBgInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f && onSelectMontagemBgFile) onSelectMontagemBgFile(f);
           e.target.value = '';
         }}
       />
@@ -607,15 +669,17 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                     ? 'Foto do Cliente (Recorte 3:4)'
                     : isCustom
                       ? 'Foto Personalizada (Recorte proporcional)'
-                      : isSquareCropMode
-                        ? isBulkMode
-                          ? `Lote ${spec.labelShort} (${polaroidBulkItems.length} fotos)`
-                          : singleSquareItem
-                            ? `Foto ${spec.labelShort} (Recorte 1:1)`
-                            : `Foto ${spec.labelShort} (Recorte 1:1 ou Lote)`
-                        : `Foto ${spec.labelShort} do Cliente`}
+                      : isMontagem
+                        ? `Fotos da Montagem (${montagemItems.length})`
+                        : isSquareCropMode
+                          ? isBulkMode
+                            ? `Lote ${spec.labelShort} (${polaroidBulkItems.length} fotos)`
+                            : singleSquareItem
+                              ? `Foto ${spec.labelShort} (Recorte 1:1)`
+                              : `Foto ${spec.labelShort} (Recorte 1:1 ou Lote)`
+                          : `Foto ${spec.labelShort} do Cliente`}
             </span>
-            {!activeThumbUrl && !isBulkMode && !isChaveiroBulk && (
+            {!activeThumbUrl && !isBulkMode && !isChaveiroBulk && !isMontagem && (
               <button
                 type="button"
                 onClick={onLoadSamplePhoto}
@@ -625,6 +689,181 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               </button>
             )}
           </div>
+
+          {isMontagem ? (
+            <div
+              onDragOver={(e) => {
+                // Only highlight as file dropzone when dragging external files (not internal reorder)
+                if (dragMontagemIdx === null) {
+                  e.preventDefault();
+                  setPhotoDragOver(true);
+                }
+              }}
+              onDragLeave={() => setPhotoDragOver(false)}
+              onDrop={(e) => {
+                if (dragMontagemIdx === null) {
+                  handlePhotoDrop(e);
+                }
+              }}
+              className={`rounded-lg border p-2.5 space-y-2.5 transition-colors ${
+                photoDragOver
+                  ? 'border-amber-400 bg-amber-500/10'
+                  : 'border-[#262C37] bg-[#0E1116]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-zinc-950 bg-amber-500 hover:bg-amber-400 rounded-md transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Adicionar mais fotos</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={montagemItems.length === 0}
+                  onClick={onClearMontagemItems}
+                  className="inline-flex items-center gap-1 px-2 py-1.5 text-[11px] font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 disabled:opacity-35 disabled:cursor-not-allowed rounded-md transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Limpar fotos</span>
+                </button>
+              </div>
+
+              {montagemItems.length === 0 ? (
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => photoInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      photoInputRef.current?.click();
+                    }
+                  }}
+                  className="rounded-md border border-dashed border-[#343C4C] hover:border-amber-400/70 bg-[#0B0D10] p-3.5 flex items-center gap-3 transition-colors cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-lg bg-[#1A1E26] flex items-center justify-center shrink-0 text-amber-400">
+                    <Upload className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-200">
+                      Envie várias fotos para a colagem
+                    </p>
+                    <p className="text-[11px] text-zinc-500 mt-0.5">
+                      Arraste arquivos ou clique · reordene arrastando na lista
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div className="max-h-60 overflow-y-auto space-y-1 pr-0.5">
+                  {montagemItems.map((item, idx) => {
+                    const isBeingDragged = dragMontagemIdx === idx;
+                    const isDragTarget = dragOverMontagemIdx === idx && dragMontagemIdx !== idx;
+                    return (
+                      <div
+                        key={item.id}
+                        draggable
+                        onDragStart={(e) => {
+                          setDragMontagemIdx(idx);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', String(idx));
+                        }}
+                        onDragOver={(e) => {
+                          if (dragMontagemIdx === null) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverMontagemIdx !== idx) {
+                            setDragOverMontagemIdx(idx);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverMontagemIdx === idx) {
+                            setDragOverMontagemIdx(null);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (
+                            dragMontagemIdx !== null &&
+                            dragMontagemIdx !== idx &&
+                            onReorderMontagemItems
+                          ) {
+                            onReorderMontagemItems(dragMontagemIdx, idx);
+                          }
+                          setDragMontagemIdx(null);
+                          setDragOverMontagemIdx(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragMontagemIdx(null);
+                          setDragOverMontagemIdx(null);
+                        }}
+                        className={`flex items-center gap-2 p-1.5 rounded-md border transition-colors ${
+                          isBeingDragged
+                            ? 'opacity-45 border-amber-500/60 bg-amber-500/10'
+                            : isDragTarget
+                              ? 'border-amber-400 bg-amber-500/15 ring-1 ring-amber-400/50'
+                              : 'bg-[#0B0D10] border-[#222731] text-zinc-300 hover:border-zinc-600'
+                        }`}
+                      >
+                        <span
+                          title="Arraste para reordenar"
+                          className="text-zinc-500 hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
+                        >
+                          <GripVertical className="w-3.5 h-3.5" />
+                        </span>
+                        <img
+                          src={item.croppedPreviewUrl || item.objectUrl}
+                          alt={`Foto ${idx + 1}`}
+                          className="w-8 h-8 rounded object-cover bg-white shrink-0 border border-[#2C3340] pointer-events-none"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-mono font-bold px-1 rounded bg-[#1A1F28] text-amber-300 shrink-0">
+                              #{idx + 1}
+                            </span>
+                            {item.span2 && (
+                              <span className="text-[9px] font-mono font-bold px-1 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40 shrink-0">
+                                2×
+                              </span>
+                            )}
+                            <span className="text-[11px] font-medium truncate text-zinc-200">
+                              {item.fileName}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          title="Recortar foto ou ativar Ocupar espaço de 2"
+                          aria-label={`Recortar foto #${idx + 1}`}
+                          onClick={() => onOpenMontagemCrop?.(item.id)}
+                          className="p-1 rounded text-zinc-400 hover:text-amber-300 hover:bg-amber-500/10 cursor-pointer shrink-0"
+                        >
+                          <Crop className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          title="Remover foto da montagem"
+                          aria-label={`Remover foto #${idx + 1}`}
+                          onClick={() => onRemoveMontagemItem?.(item.id)}
+                          className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {montagemItems.length > 0 && (
+                <p className="text-[10px] text-zinc-500 leading-snug">
+                  Arraste pela alça para reordenar · clique na foto no canvas ou no ícone de recorte para ajustar ou ativar <span className="text-zinc-300">2×</span>.
+                </p>
+              )}
+            </div>
+          ) : null}
 
           {isChaveiroBulk ? (
             <div className="space-y-3">
@@ -988,7 +1227,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             </div>
           ) : null}
 
-          {isChaveiroBulk ? null : isBulkMode ? (
+          {isMontagem || isChaveiroBulk ? null : isBulkMode ? (
             <div className="space-y-2">
               <div
                 onDragOver={(e) => {
@@ -1505,7 +1744,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 ? 'Guia modelo 3x4.svg (somente preview)'
                 : isPolaroid
                   ? 'Guia SVG Polaroid 9×12 (somente preview)'
-                  : isCustom
+                  : isCustom || isMontagem
                     ? `Guia da Grade ${dims.cmLabel} (somente preview)`
                     : `Guia SVG ${spec.labelShort} (somente preview)`
             }
@@ -1873,11 +2112,13 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               ? 'Grade das 9 Fotos 3×4 (10×15)'
               : isCustom
                 ? 'Cartela Personalizada (300 ppcm)'
-                : isPolaroid
-                  ? 'Enquadramento 9×12 (EZ Controller)'
-                  : isBolaNatal
-                    ? 'Tamanho & Espaçamento (10×15)'
-                    : `Grade das 4 Fotos ${spec.labelShort}`
+                : isMontagem
+                  ? 'Montagem Personalizada (300 ppcm)'
+                  : isPolaroid
+                    ? 'Enquadramento 9×12 (EZ Controller)'
+                    : isBolaNatal
+                      ? 'Tamanho & Espaçamento (10×15)'
+                      : `Grade das 4 Fotos ${spec.labelShort}`
         }
         icon={<Grid3X3 className="w-4 h-4" />}
         isOpen={openSections.grid}
@@ -2510,6 +2751,154 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               </div>
             </div>
           </>
+        ) : isMontagem && montagemMetrics ? (
+          <>
+            {/* Sheet size presets */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-zinc-300">
+                  Tamanho da folha (300 ppcm)
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-zinc-400">
+                  {dims.w}×{dims.h} px
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {CUSTOM_SHEET_SIZES.map((sheet) => {
+                  const active = config.montagemSheetId === sheet.id;
+                  return (
+                    <button
+                      key={sheet.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          montagemSheetId: sheet.id,
+                        }))
+                      }
+                      className={`px-2 py-1.5 text-xs rounded-lg border transition-colors cursor-pointer font-mono tabular-nums ${
+                        active
+                          ? 'bg-amber-500 text-zinc-950 border-amber-400 font-bold'
+                          : 'bg-[#0E1116] text-zinc-200 border-[#262C37] hover:border-zinc-500 font-medium'
+                      }`}
+                    >
+                      {sheet.wCm}×{sheet.hCm}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Orientation toggle */}
+            <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B0D10] border border-[#232832] rounded-lg">
+              {(
+                [
+                  ['portrait', `Retrato ${dims.portraitCmLabel}`],
+                  ['landscape', `Paisagem ${dims.landscapeCmLabel}`],
+                ] as [Orientation, string][]
+              ).map(([ori, label]) => (
+                <button
+                  key={ori}
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      orientation: ori,
+                    }))
+                  }
+                  className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer ${
+                    config.orientation === ori
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Uniform H/V Spacing (also acts as outer margins) */}
+            <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+              <NumericSliderRow
+                label="Espaçamento horizontal (e margens)"
+                unit="cm"
+                value={montagemMetrics.gapXCm}
+                min={0}
+                max={Math.max(0.05, Number(montagemMetrics.maxGapXCm.toFixed(2)))}
+                step={0.05}
+                decimals={2}
+                subLabel={`${montagemMetrics.gapXPx} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    montagemGapXCm: Math.max(0, val),
+                  }))
+                }
+              />
+              <NumericSliderRow
+                label="Espaçamento vertical (e margens)"
+                unit="cm"
+                value={montagemMetrics.gapYCm}
+                min={0}
+                max={Math.max(0.05, Number(montagemMetrics.maxGapYCm.toFixed(2)))}
+                step={0.05}
+                decimals={2}
+                subLabel={`${montagemMetrics.gapYPx} px`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    montagemGapYCm: Math.max(0, val),
+                  }))
+                }
+              />
+            </div>
+
+            {/* Calibration (default & reset 100%) */}
+            <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+              <NumericSliderRow
+                label="Calibração / Escala de Impressão"
+                unit="%"
+                value={montagemMetrics.scalePercent}
+                min={MONTAGEM_MIN_SCALE_PERCENT}
+                max={MONTAGEM_MAX_SCALE_PERCENT}
+                step={0.5}
+                decimals={1}
+                subLabel={`padrão ${MONTAGEM_DEFAULT_SCALE_PERCENT}%`}
+                onChange={(val) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    montagemScalePercent: Math.max(
+                      MONTAGEM_MIN_SCALE_PERCENT,
+                      Math.min(MONTAGEM_MAX_SCALE_PERCENT, Number(val.toFixed(1)))
+                    ),
+                  }))
+                }
+              />
+            </div>
+
+            {/* Readout box */}
+            <div className="rounded-lg bg-[#0B0D10] border border-[#232832] px-3 py-2 text-[11px] font-mono tabular-nums text-zinc-400 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span>Grade automática</span>
+                <span className="text-amber-300 font-semibold">
+                  {montagemMetrics.cols}×{montagemMetrics.rows} · {montagemItems.length}{' '}
+                  {montagemItems.length === 1 ? 'foto' : 'fotos'} ({montagemMetrics.totalSlots} slots)
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Célula (1×)</span>
+                <span className="text-zinc-200">
+                  {montagemMetrics.cellWCm.toFixed(2).replace('.', ',')}×
+                  {montagemMetrics.cellHCm.toFixed(2).replace('.', ',')} cm ·{' '}
+                  {Math.round(montagemMetrics.cellW)}×{Math.round(montagemMetrics.cellH)} px
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Fundo da folha</span>
+                <span className="text-emerald-400">100% da área (sem borda)</span>
+              </div>
+            </div>
+          </>
         ) : (
           <>
             {!isCalMode && (
@@ -2613,6 +3002,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           </>
         )}
 
+        {!isMontagem && (
         <div className="space-y-1.5 pt-1">
           <span className="text-xs font-medium text-zinc-300 block">
             {isPolaroid
@@ -2669,7 +3059,209 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             </div>
           )}
         </div>
+        )}
       </AccordionSection>
+
+      {/* 3b. Fundo da Montagem — only in 'montagem' */}
+      {isMontagem && (
+        <AccordionSection
+          title="Fundo da Montagem"
+          icon={<Palette className="w-4 h-4" />}
+          isOpen={openSections.bg}
+          onToggle={() => toggle('bg')}
+        >
+          {/* Pastel palette swatches */}
+          <div className="space-y-1.5">
+            <span className="text-xs font-medium text-zinc-300 block">
+              Paleta pastel pré-selecionada
+            </span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {MONTAGEM_PASTEL_SWATCHES.map((sw) => {
+                const active =
+                  (config.montagemBgColor || MONTAGEM_DEFAULT_BG_COLOR).toUpperCase() ===
+                  sw.hex.toUpperCase();
+                return (
+                  <button
+                    key={sw.hex}
+                    type="button"
+                    title={`${sw.label} (${sw.hex})`}
+                    onClick={() =>
+                      onChangeConfig((prev) => ({
+                        ...prev,
+                        montagemBgColor: sw.hex,
+                      }))
+                    }
+                    className={`group flex flex-col items-center gap-1 p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/12 ring-1 ring-amber-400/50'
+                        : 'border-[#262C37] bg-[#0E1116] hover:border-zinc-500'
+                    }`}
+                  >
+                    <span
+                      className="w-full h-6 rounded border border-black/20"
+                      style={{ backgroundColor: sw.hex }}
+                    />
+                    <span className="text-[10px] text-zinc-300 truncate w-full text-center">
+                      {sw.label.split(' ')[0]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Custom color picker + HEX input */}
+          <div className="space-y-1.5 pt-2 border-t border-[#232832]">
+            <label className="text-xs font-medium text-zinc-300 block">
+              Cor personalizada
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="color"
+                aria-label="Selecionar cor personalizada do fundo"
+                value={
+                  /^#[0-9A-Fa-f]{6}$/.test(config.montagemBgColor || '')
+                    ? config.montagemBgColor
+                    : MONTAGEM_DEFAULT_BG_COLOR
+                }
+                onChange={(e) =>
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    montagemBgColor: e.target.value.toUpperCase(),
+                  }))
+                }
+                className="w-9 h-8 rounded bg-[#0B0D10] border border-[#262C37] p-0.5 cursor-pointer shrink-0"
+              />
+              <input
+                type="text"
+                aria-label="Código HEX da cor de fundo"
+                value={config.montagemBgColor || MONTAGEM_DEFAULT_BG_COLOR}
+                onChange={(e) => {
+                  const val = e.target.value.trim();
+                  onChangeConfig((prev) => ({
+                    ...prev,
+                    montagemBgColor: val.startsWith('#') ? val : `#${val}`,
+                  }));
+                }}
+                placeholder="#FFFFFF"
+                className="flex-1 bg-[#0B0D10] border border-[#262C37] focus:border-amber-500 rounded-md px-2.5 py-1.5 text-xs font-mono text-zinc-100 uppercase focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Exclusive background photo with Gaussian Blur */}
+          <div className="space-y-2.5 pt-2 border-t border-[#232832]">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+              <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
+              <span>Foto de fundo (Desfoque Gaussiano)</span>
+            </div>
+
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setMontagemBgDragOver(true);
+              }}
+              onDragLeave={() => setMontagemBgDragOver(false)}
+              onDrop={(e) =>
+                handleFileDrop(
+                  e,
+                  (file) => onSelectMontagemBgFile?.(file),
+                  setMontagemBgDragOver
+                )
+              }
+              onClick={() => montagemBgInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  montagemBgInputRef.current?.click();
+                }
+              }}
+              className={`rounded-lg border border-dashed p-2.5 transition-colors cursor-pointer ${
+                montagemBgDragOver
+                  ? 'border-amber-400 bg-amber-500/10'
+                  : 'border-[#2A303D] bg-[#0E1116] hover:border-zinc-500'
+              }`}
+            >
+              {montagemBgPreviewUrl ? (
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={montagemBgPreviewUrl}
+                    alt="Foto de fundo"
+                    className="w-10 h-10 rounded object-cover bg-white border border-[#2A303D] shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-zinc-100 truncate">
+                      {montagemBgName || 'fundo.jpg'}
+                    </p>
+                    <div className="flex items-center gap-3 mt-1">
+                      <span className="text-[11px] font-medium text-amber-400 hover:underline">
+                        Substituir
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClearMontagemBg?.();
+                        }}
+                        className="text-[11px] font-medium text-rose-400 hover:text-rose-300 cursor-pointer"
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2.5 py-0.5">
+                  <div className="w-9 h-9 rounded-lg bg-[#1A1E26] flex items-center justify-center shrink-0 text-zinc-400">
+                    <Upload className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-200">
+                      Enviar foto exclusiva de fundo
+                    </p>
+                    <p className="text-[10px] text-zinc-500 mt-0.5">
+                      Preenche 100% da folha atrás da grade
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <NumericSliderRow
+              label="Força do desfoque (Blur)"
+              unit="px"
+              value={config.montagemBgBlurPx ?? MONTAGEM_DEFAULT_BG_BLUR_PX}
+              min={0}
+              max={MONTAGEM_MAX_BG_BLUR_PX}
+              step={1}
+              decimals={0}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({
+                  ...prev,
+                  montagemBgBlurPx: Math.max(0, Math.min(MONTAGEM_MAX_BG_BLUR_PX, Math.round(val))),
+                }))
+              }
+            />
+            <NumericSliderRow
+              label="Opacidade da foto de fundo"
+              unit="%"
+              value={config.montagemBgOpacity ?? MONTAGEM_DEFAULT_BG_OPACITY}
+              min={0}
+              max={100}
+              step={1}
+              decimals={0}
+              onChange={(val) =>
+                onChangeConfig((prev) => ({
+                  ...prev,
+                  montagemBgOpacity: Math.max(0, Math.min(100, Math.round(val))),
+                }))
+              }
+            />
+          </div>
+        </AccordionSection>
+      )}
 
       {/* 4. Calendário de Bolso — only in 3x4_cal */}
       {isCalMode && (
@@ -2899,7 +3491,8 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           </div>
         )}
 
-        {/* Sheet background color */}
+        {/* Sheet background color (hidden in Montagem Personalizada, controlled by Fundo da Montagem) */}
+        {!isMontagem && (
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs font-medium text-zinc-300">
             Cor de fundo da folha
@@ -2939,6 +3532,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             </label>
           </div>
         </div>
+        )}
 
         {/* Preset Actions */}
         <div className="grid grid-cols-1 gap-2 pt-2">

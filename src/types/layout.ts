@@ -67,6 +67,28 @@ export const CUSTOM_DEFAULT_SCALE_PERCENT = 97;
 export const CUSTOM_MIN_SCALE_PERCENT = 85;
 export const CUSTOM_MAX_SCALE_PERCENT = 110;
 
+export const MONTAGEM_DEFAULT_SHEET_ID: CustomSheetSizeId = '10x15';
+export const MONTAGEM_DEFAULT_GAP_CM = 0.3;
+export const MONTAGEM_MAX_GAP_CM = 3.0;
+export const MONTAGEM_DEFAULT_SCALE_PERCENT = 100;
+export const MONTAGEM_MIN_SCALE_PERCENT = 85;
+export const MONTAGEM_MAX_SCALE_PERCENT = 110;
+export const MONTAGEM_DEFAULT_BG_COLOR = '#FFFFFF';
+export const MONTAGEM_DEFAULT_BG_BLUR_PX = 18;
+export const MONTAGEM_MAX_BG_BLUR_PX = 60;
+export const MONTAGEM_DEFAULT_BG_OPACITY = 100;
+
+export const MONTAGEM_PASTEL_SWATCHES: { hex: string; label: string }[] = [
+  { hex: '#FFFFFF', label: 'Branco puro' },
+  { hex: '#FAF6F0', label: 'Off-white / Creme' },
+  { hex: '#FDE2E4', label: 'Rosa pastel' },
+  { hex: '#DBEAFE', label: 'Azul bebê' },
+  { hex: '#DCFCE7', label: 'Verde menta' },
+  { hex: '#EDE9FE', label: 'Lavanda' },
+  { hex: '#FFEDD5', label: 'Pêssego' },
+  { hex: '#E5E7EB', label: 'Cinza claro' },
+];
+
 export const SVG_VIEWBOX_W = 283.46;
 export const SVG_VIEWBOX_H = 425.2;
 
@@ -75,7 +97,7 @@ export const POLAROID_SVG_VIEWBOX_H = 340.16; // 12.00 cm in pt
 
 export const DEFAULT_CALENDAR_ASSET_URL = `${import.meta.env.BASE_URL}assets/aistudio/2027_f53459db.png`;
 
-export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid' | 'bola_natal' | '3x4_cliente' | 'custom';
+export type EditorMode = '3x4_cal' | '5x5' | '5x7' | 'polaroid' | 'bola_natal' | '3x4_cliente' | 'custom' | 'montagem';
 
 export type PolaroidFontFamily = string;
 
@@ -160,6 +182,12 @@ export const EDITOR_MODES: {
     shortLabel: 'Personalizada',
     description: 'Folha livre (9×12 até 20×30), tamanho, repetições e calibração',
   },
+  {
+    id: 'montagem',
+    label: 'Montagem Personalizada',
+    shortLabel: 'Montagem',
+    description: 'Colagem dinâmica com várias fotos, span 2×, drag & drop e fundo desfocado',
+  },
 ];
 
 export const STORAGE_KEYS = {
@@ -233,6 +261,15 @@ export interface LayoutConfig {
   customGapXCm: number;
   customGapYCm: number;
   customScalePercent: number;
+
+  // Montagem Personalizada settings — used only in 'montagem'
+  montagemSheetId: CustomSheetSizeId;
+  montagemGapXCm: number;
+  montagemGapYCm: number;
+  montagemScalePercent: number;
+  montagemBgColor: string;
+  montagemBgBlurPx: number;
+  montagemBgOpacity: number; // 0 to 100
 }
 
 export interface ChaveiroPhotoSlot {
@@ -265,6 +302,18 @@ export interface PolaroidBulkItem {
   fontSizeMm: number;
   textColor: string;
   captionOffsetYMm: number;
+}
+
+export interface MontagemPhotoItem {
+  id: string;
+  fileName: string;
+  sourceImg: CanvasImageSource;
+  sourceDimensions: { w: number; h: number };
+  objectUrl: string;
+  croppedPreviewUrl?: string | null;
+  cropZoom: number;
+  cropOffset: { x: number; y: number };
+  span2: boolean;
 }
 
 export interface PolaroidBulkExportProgress {
@@ -323,6 +372,14 @@ export const SVG_DEFAULT_CONFIG: LayoutConfig = {
   customGapXCm: CUSTOM_DEFAULT_GAP_CM,
   customGapYCm: CUSTOM_DEFAULT_GAP_CM,
   customScalePercent: CUSTOM_DEFAULT_SCALE_PERCENT,
+
+  montagemSheetId: MONTAGEM_DEFAULT_SHEET_ID,
+  montagemGapXCm: MONTAGEM_DEFAULT_GAP_CM,
+  montagemGapYCm: MONTAGEM_DEFAULT_GAP_CM,
+  montagemScalePercent: MONTAGEM_DEFAULT_SCALE_PERCENT,
+  montagemBgColor: MONTAGEM_DEFAULT_BG_COLOR,
+  montagemBgBlurPx: MONTAGEM_DEFAULT_BG_BLUR_PX,
+  montagemBgOpacity: MONTAGEM_DEFAULT_BG_OPACITY,
 };
 
 export const SVG_DEFAULT_5X5_CONFIG: LayoutConfig = {
@@ -411,6 +468,24 @@ export const SVG_DEFAULT_CUSTOM_CONFIG: LayoutConfig = {
   customScalePercent: CUSTOM_DEFAULT_SCALE_PERCENT,
 };
 
+export const SVG_DEFAULT_MONTAGEM_CONFIG: LayoutConfig = {
+  ...SVG_DEFAULT_CONFIG,
+  orientation: 'portrait',
+  gridOffsetXMm: 0,
+  gridOffsetYMm: 0,
+  gridGapHMm: 0,
+  gridGapVMm: 0,
+  showMiniPhoto: false,
+  cutLinesMode: 'preview',
+  montagemSheetId: MONTAGEM_DEFAULT_SHEET_ID,
+  montagemGapXCm: MONTAGEM_DEFAULT_GAP_CM,
+  montagemGapYCm: MONTAGEM_DEFAULT_GAP_CM,
+  montagemScalePercent: MONTAGEM_DEFAULT_SCALE_PERCENT,
+  montagemBgColor: MONTAGEM_DEFAULT_BG_COLOR,
+  montagemBgBlurPx: MONTAGEM_DEFAULT_BG_BLUR_PX,
+  montagemBgOpacity: MONTAGEM_DEFAULT_BG_OPACITY,
+};
+
 export function getDefaultConfigForMode(mode: EditorMode): LayoutConfig {
   if (mode === '5x5') return { ...SVG_DEFAULT_5X5_CONFIG };
   if (mode === '5x7') return { ...SVG_DEFAULT_5X7_CONFIG };
@@ -418,6 +493,7 @@ export function getDefaultConfigForMode(mode: EditorMode): LayoutConfig {
   if (mode === 'bola_natal') return { ...SVG_DEFAULT_BOLA_NATAL_CONFIG };
   if (mode === '3x4_cliente') return { ...SVG_DEFAULT_3X4_CLIENTE_CONFIG };
   if (mode === 'custom') return { ...SVG_DEFAULT_CUSTOM_CONFIG };
+  if (mode === 'montagem') return { ...SVG_DEFAULT_MONTAGEM_CONFIG };
   return { ...SVG_DEFAULT_CONFIG };
 }
 
@@ -438,7 +514,7 @@ export function getSheetDimensions(
   orientation: Orientation,
   customSheetId?: CustomSheetSizeId
 ): SheetDimensions {
-  if (mode === 'custom') {
+  if (mode === 'custom' || mode === 'montagem') {
     const preset =
       CUSTOM_SHEET_SIZES.find((s) => s.id === customSheetId) ??
       CUSTOM_SHEET_SIZES[1]; // default 10x15
@@ -569,6 +645,17 @@ export function getModeGridSpec(mode: EditorMode): ModeGridSpec {
       photoW,
       photoH,
       labelShort: 'Personalizada',
+    };
+  }
+  if (mode === 'montagem') {
+    return {
+      cols: 2,
+      rows: 2,
+      baseX: 0,
+      baseY: 0,
+      photoW: Math.round(4.5 * PPCM),
+      photoH: Math.round(6.8 * PPCM),
+      labelShort: 'Montagem',
     };
   }
   return {

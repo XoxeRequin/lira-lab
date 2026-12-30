@@ -11,6 +11,8 @@ interface PolaroidCropModalProps {
   aspectLabel?: string;
   initialZoom?: number;
   initialOffset?: { x: number; y: number };
+  span2Enabled?: boolean;
+  onToggleSpan2?: (next: boolean) => void;
   onCancel: () => void;
   onConfirm: (
     croppedCanvas: HTMLCanvasElement,
@@ -43,6 +45,8 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
   aspectLabel,
   initialZoom,
   initialOffset,
+  span2Enabled,
+  onToggleSpan2,
   onCancel,
   onConfirm,
 }) => {
@@ -92,19 +96,29 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
     )
   );
 
-  // Initialize framing whenever modal opens: default to "Preencher X:Y" (cover)
+  const prevOpenSourceRef = useRef<{ isOpen: boolean; sourceImg: CanvasImageSource | null }>({
+    isOpen: false,
+    sourceImg: null,
+  });
+
+  // Initialize framing when modal opens or photo changes; when only aspectRatio changes live
+  // (e.g. toggling "Ocupar espaço de 2"), smoothly re-cover to the new aspect ratio.
   useEffect(() => {
+    const prev = prevOpenSourceRef.current;
+    prevOpenSourceRef.current = { isOpen, sourceImg };
+
     if (isOpen && sourceImg) {
       const dims = getImgSize(sourceImg);
       const exactCover = getAspectCoverZoom(dims.w, dims.h, ratioW, ratioH);
-      const nextZoom = initialZoom ?? exactCover;
+      const isFreshOpen = !prev.isOpen || prev.sourceImg !== sourceImg;
+      const nextZoom = isFreshOpen ? initialZoom ?? exactCover : exactCover;
       const clampedOffset = clampAspectCropOffset(
         dims.w,
         dims.h,
         ratioW,
         ratioH,
         nextZoom,
-        initialOffset ?? { x: 0, y: 0 }
+        isFreshOpen ? initialOffset ?? { x: 0, y: 0 } : { x: 0, y: 0 }
       );
       setZoom(nextZoom);
       setOffset(clampedOffset);
@@ -327,6 +341,31 @@ export const PolaroidCropModal: React.FC<PolaroidCropModalProps> = ({
               }}
             />
           </div>
+
+          {/* Optional "Ocupar espaço de 2" toggle for Montagem Personalizada */}
+          {onToggleSpan2 && (
+            <button
+              type="button"
+              aria-pressed={Boolean(span2Enabled)}
+              onClick={() => onToggleSpan2(!span2Enabled)}
+              className={`w-full max-w-[360px] flex items-center justify-between gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer ${
+                span2Enabled
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-400/70 ring-1 ring-amber-400/40'
+                  : 'bg-[#161A22] text-zinc-200 border-[#2A303D] hover:bg-[#1E232D]'
+              }`}
+            >
+              <span>Ocupar espaço de 2 (2 colunas lado a lado)</span>
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                  span2Enabled
+                    ? 'bg-amber-500 text-zinc-950'
+                    : 'bg-[#232832] text-zinc-400'
+                }`}
+              >
+                {span2Enabled ? '2× ATIVO' : '1×'}
+              </span>
+            </button>
+          )}
 
           {/* Quick Fit Buttons: Preencher X:Y (primary/default) first, Encaixar Tudo second */}
           <div className="w-full max-w-[360px] grid grid-cols-2 gap-2">

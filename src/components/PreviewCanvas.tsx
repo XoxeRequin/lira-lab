@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Crop,
   Download,
@@ -10,6 +10,8 @@ import {
   RotateCw,
   Trash2,
   Upload,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   ChaveiroBulkItem,
@@ -17,6 +19,7 @@ import {
   getModeGridSpec,
   getSheetDimensions,
   LayoutConfig,
+  MontagemPhotoItem,
   PolaroidBulkExportProgress,
   PolaroidBulkItem,
   PPCM,
@@ -29,6 +32,7 @@ import {
   clientToSheetCoords,
   computeBolaNatalMetrics,
   computeCustomLayoutMetrics,
+  computeMontagemLayoutMetrics,
   computeSheetGeometry,
   formatBytes,
   getClampedPrintScalePercent,
@@ -42,6 +46,46 @@ export interface LastExportInfo {
   width: number;
   height: number;
   count?: number;
+}
+
+const VIEWPORT_FIT_PADDING = 48;
+const VIEWPORT_MAX_ZOOM = 4;
+
+function computeViewportFitZoom(vpW: number, vpH: number, cW: number, cH: number): number {
+  if (vpW <= 0 || vpH <= 0 || cW <= 0 || cH <= 0) return 0.2;
+  const availW = Math.max(40, vpW - VIEWPORT_FIT_PADDING);
+  const availH = Math.max(40, vpH - VIEWPORT_FIT_PADDING);
+  return Math.max(0.05, Math.min(VIEWPORT_MAX_ZOOM, Math.min(availW / cW, availH / cH)));
+}
+
+function clampViewportPan(
+  rawPan: { x: number; y: number },
+  zoom: number,
+  vpW: number,
+  vpH: number,
+  cW: number,
+  cH: number
+): { x: number; y: number } {
+  const scaledW = cW * zoom;
+  const scaledH = cH * zoom;
+  let x = rawPan.x;
+  let y = rawPan.y;
+
+  if (scaledW <= vpW) {
+    x = (vpW - scaledW) / 2;
+  } else {
+    const padX = Math.min(vpW * 0.15, 60);
+    x = Math.max(vpW - scaledW - padX, Math.min(padX, rawPan.x));
+  }
+
+  if (scaledH <= vpH) {
+    y = (vpH - scaledH) / 2;
+  } else {
+    const padY = Math.min(vpH * 0.15, 60);
+    y = Math.max(vpH - scaledH - padY, Math.min(padY, rawPan.y));
+  }
+
+  return { x, y };
 }
 
 interface PolaroidBulkCardProps {
@@ -519,6 +563,10 @@ interface PreviewCanvasProps {
   onOpenClienteCrop?: (slot: 'A' | 'B') => void;
   customCropTransform?: { zoom: number; offset: { x: number; y: number } } | null;
   onOpenCustomCrop?: () => void;
+  montagemItems?: MontagemPhotoItem[];
+  montagemBgImg?: CanvasImageSource | null;
+  onSelectMontagemFiles?: (files: File[]) => void;
+  onOpenMontagemCrop?: (id: string) => void;
   bulkExportProgress?: PolaroidBulkExportProgress | null;
   onSelectPhotoFile: (file: File) => void;
   onSelectPhotoFiles?: (files: File[]) => void;
@@ -550,6 +598,10 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   onOpenClienteCrop,
   customCropTransform = null,
   onOpenCustomCrop,
+  montagemItems = [],
+  montagemBgImg = null,
+  onSelectMontagemFiles,
+  onOpenMontagemCrop,
   bulkExportProgress = null,
   onSelectPhotoFile,
   onSelectPhotoFiles,
@@ -557,6 +609,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   onExportJpeg,
   lastExport,
 }) => {
+  const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number | null>(null);
   const dragStateRef = useRef<{
@@ -564,10 +617,31 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     offsetXpx: number;
     offsetYpx: number;
   }>({ active: false, offsetXpx: 0, offsetYpx: 0 });
+  const panDragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    originPanX: number;
+    originPanY: number;
+  }>({ active: false, pointerId: null, startX: 0, startY: 0, originPanX: 0, originPanY: 0 });
+  const isSpaceDownRef = useRef(false);
+  const vpSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const lastFitKeyRef = useRef<string>('');
 
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fit');
+  const [viewportView, setViewportView] = useState<{
+    zoom: number;
+    pan: { x: number; y: number };
+  }>({ zoom: 0.2, pan: { x: 0, y: 0 } });
+  const viewportViewRef = useRef(viewportView);
+  viewportViewRef.current = viewportView;
+
+  const [isPanning, setIsPanning] = useState(false);
+  const [isSpaceDown, setIsSpaceDown] = useState(false);
   const [isDraggingMini, setIsDraggingMini] = useState(false);
   const [isHoveringMini, setIsHoveringMini] = useState(false);
+  const [isHoveringMontagemPhoto, setIsHoveringMontagemPhoto] = useState(false);
   const [isFileDropOver, setIsFileDropOver] = useState(false);
   const [fontRevision, setFontRevision] = useState(0);
 
@@ -576,6 +650,8 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const isBolaNatal = mode === 'bola_natal';
   const isClienteMode = mode === '3x4_cliente';
   const isCustom = mode === 'custom';
+  const isMontagem = mode === 'montagem';
+  const isVariableSheet = isCustom || isMontagem;
   const isChaveiroMode = isClienteMode && config.clienteChaveiroMode;
   const isFixedPortraitMode = isBolaNatal || isClienteMode;
   const isSquareCropMode = isPolaroid || isBolaNatal;
@@ -583,6 +659,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const isChaveiroBulk = isChaveiroMode && chaveiroBulkItems.length > 0;
   const isSquareBulk = isSquareCropMode && polaroidBulkItems.length >= 2;
   const isBulkMode = isSquareBulk || isChaveiroBulk;
+  const usesViewportZoom = !isBulkMode && !isSquareCropMode;
   const singleSquareItem =
     isSquareCropMode && polaroidBulkItems.length === 1
       ? polaroidBulkItems[0]
@@ -591,7 +668,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     ? singleSquareItem?.sourceImg ?? null
     : photoImg;
   const spec = getModeGridSpec(mode);
-  const dims = getSheetDimensions(mode, config.orientation, config.customSheetId);
+  const dims = getSheetDimensions(
+    mode,
+    config.orientation,
+    isMontagem ? config.montagemSheetId : config.customSheetId
+  );
   const canvasW = dims.w;
   const canvasH = dims.h;
   const bolaMetrics = isBolaNatal
@@ -606,6 +687,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     : null;
   const customMetrics = isCustom ? computeCustomLayoutMetrics(config) : null;
   const customGeom = isCustom ? computeSheetGeometry(config, 'custom') : null;
+  const montagemMetrics = isMontagem
+    ? computeMontagemLayoutMetrics(config, montagemItems)
+    : null;
 
   const selectedBulkIndex = isChaveiroBulk
     ? chaveiroBulkItems.findIndex((it) => it.id === selectedChaveiroBulkId)
@@ -672,9 +756,11 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
         clientePhotoBImg,
         clientePhotoBCroppedImg,
         clienteSwapCounts: config.clienteSwapCounts,
+        montagemItems,
+        montagemBgImg,
         calendarImg,
         isExport: false,
-        renderScale: isCustom ? Math.min(1, 2400 / Math.max(canvasW, canvasH)) : 1,
+        renderScale: isVariableSheet ? Math.min(1, 2400 / Math.max(canvasW, canvasH)) : 1,
         isDraggingMini,
         isHoveringMini,
       });
@@ -691,6 +777,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     isPolaroid,
     isSquareCropMode,
     isCustom,
+    isVariableSheet,
     canvasW,
     canvasH,
     mode,
@@ -701,11 +788,227 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     customCropTransform,
     clientePhotoBImg,
     clientePhotoBCroppedImg,
+    montagemItems,
+    montagemBgImg,
     calendarImg,
     isDraggingMini,
     isHoveringMini,
     fontRevision,
   ]);
+
+  const handleFitToScreen = useCallback(() => {
+    const vp = vpSizeRef.current;
+    const fitZoom = computeViewportFitZoom(vp.w, vp.h, canvasW, canvasH);
+    const pan = clampViewportPan({ x: 0, y: 0 }, fitZoom, vp.w, vp.h, canvasW, canvasH);
+    const next = { zoom: fitZoom, pan };
+    viewportViewRef.current = next;
+    setViewportView(next);
+  }, [canvasW, canvasH]);
+
+  const applyZoomAtPoint = useCallback(
+    (targetZoom: number, cursorX: number, cursorY: number) => {
+      const vp = vpSizeRef.current;
+      const fitZoom = computeViewportFitZoom(vp.w, vp.h, canvasW, canvasH);
+      const minZoom = Math.min(0.04, fitZoom * 0.5);
+      const newZoom = Math.max(minZoom, Math.min(VIEWPORT_MAX_ZOOM, targetZoom));
+      const prev = viewportViewRef.current;
+      if (Math.abs(newZoom - prev.zoom) < 1e-6) return;
+
+      const ratio = newZoom / prev.zoom;
+      const rawPan = {
+        x: cursorX - (cursorX - prev.pan.x) * ratio,
+        y: cursorY - (cursorY - prev.pan.y) * ratio,
+      };
+      const pan = clampViewportPan(rawPan, newZoom, vp.w, vp.h, canvasW, canvasH);
+      const next = { zoom: newZoom, pan };
+      viewportViewRef.current = next;
+      setViewportView(next);
+    },
+    [canvasW, canvasH]
+  );
+
+  const handleZoomByFactor = useCallback(
+    (factor: number) => {
+      const vp = vpSizeRef.current;
+      applyZoomAtPoint(viewportViewRef.current.zoom * factor, vp.w / 2, vp.h / 2);
+    },
+    [applyZoomAtPoint]
+  );
+
+  const handleZoomTo100 = useCallback(() => {
+    const vp = vpSizeRef.current;
+    applyZoomAtPoint(1, vp.w / 2, vp.h / 2);
+  }, [applyZoomAtPoint]);
+
+  // Measure viewport & fit sheet on mount or when mode/dimensions change
+  useEffect(() => {
+    if (!usesViewportZoom) return;
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const fitKey = `${mode}_${canvasW}x${canvasH}`;
+
+    const syncSize = (w: number, h: number) => {
+      if (w <= 0 || h <= 0) return;
+      vpSizeRef.current = { w, h };
+
+      if (lastFitKeyRef.current !== fitKey) {
+        lastFitKeyRef.current = fitKey;
+        const fitZoom = computeViewportFitZoom(w, h, canvasW, canvasH);
+        const pan = clampViewportPan({ x: 0, y: 0 }, fitZoom, w, h, canvasW, canvasH);
+        const next = { zoom: fitZoom, pan };
+        viewportViewRef.current = next;
+        setViewportView(next);
+      } else {
+        const cur = viewportViewRef.current;
+        const pan = clampViewportPan(cur.pan, cur.zoom, w, h, canvasW, canvasH);
+        if (Math.abs(pan.x - cur.pan.x) > 0.25 || Math.abs(pan.y - cur.pan.y) > 0.25) {
+          const next = { zoom: cur.zoom, pan };
+          viewportViewRef.current = next;
+          setViewportView(next);
+        }
+      }
+    };
+
+    const rect = el.getBoundingClientRect();
+    syncSize(rect.width, rect.height);
+
+    const ro = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      syncSize(entry.contentRect.width, entry.contentRect.height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [usesViewportZoom, mode, canvasW, canvasH]);
+
+  // Non-passive wheel listener for smooth zoom anchored at cursor
+  useEffect(() => {
+    if (!usesViewportZoom) return;
+    const el = viewportRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      vpSizeRef.current = { w: rect.width, h: rect.height };
+      const cursorX = e.clientX - rect.left;
+      const cursorY = e.clientY - rect.top;
+      const factor = Math.max(0.75, Math.min(1.35, Math.exp(-e.deltaY * 0.0018)));
+      applyZoomAtPoint(viewportViewRef.current.zoom * factor, cursorX, cursorY);
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [usesViewportZoom, applyZoomAtPoint]);
+
+  // Spacebar hold for Pan + Ctrl+0 to Fit to Screen
+  useEffect(() => {
+    if (!usesViewportZoom) return;
+
+    const isEditable = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === '0') {
+        e.preventDefault();
+        handleFitToScreen();
+        return;
+      }
+      if (e.code === 'Space' && !e.repeat && !isEditable(e.target)) {
+        e.preventDefault();
+        isSpaceDownRef.current = true;
+        setIsSpaceDown(true);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        isSpaceDownRef.current = false;
+        setIsSpaceDown(false);
+      }
+    };
+
+    const onBlur = () => {
+      isSpaceDownRef.current = false;
+      setIsSpaceDown(false);
+      panDragRef.current.active = false;
+      setIsPanning(false);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [usesViewportZoom, handleFitToScreen]);
+
+  const handleViewportMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    // Prevent native middle-click auto-scroll icon
+    if (usesViewportZoom && e.button === 1) {
+      e.preventDefault();
+    }
+  };
+
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!usesViewportZoom) return;
+    const isMiddleBtn = e.button === 1;
+    const isSpaceLeftBtn = e.button === 0 && isSpaceDownRef.current;
+    if (!isMiddleBtn && !isSpaceLeftBtn) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const cur = viewportViewRef.current;
+    panDragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originPanX: cur.pan.x,
+      originPanY: cur.pan.y,
+    };
+    setIsPanning(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!panDragRef.current.active) return;
+    const dx = e.clientX - panDragRef.current.startX;
+    const dy = e.clientY - panDragRef.current.startY;
+    const vp = vpSizeRef.current;
+    const cur = viewportViewRef.current;
+    const pan = clampViewportPan(
+      {
+        x: panDragRef.current.originPanX + dx,
+        y: panDragRef.current.originPanY + dy,
+      },
+      cur.zoom,
+      vp.w,
+      vp.h,
+      canvasW,
+      canvasH
+    );
+    const next = { zoom: cur.zoom, pan };
+    viewportViewRef.current = next;
+    setViewportView(next);
+  };
+
+  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!panDragRef.current.active) return;
+    panDragRef.current.active = false;
+    setIsPanning(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture already released
+    }
+  };
 
   const hitTestMini = (sheetX: number, sheetY: number): boolean => {
     if (!isCalMode || !config.showMiniPhoto) return false;
@@ -720,9 +1023,37 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
     );
   };
 
+  const hitTestMontagemPhoto = (clientX: number, clientY: number): string | null => {
+    if (!isMontagem || !montagemMetrics || montagemItems.length === 0) return null;
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = ((clientX - rect.left) / rect.width) * canvasW;
+    const y = ((clientY - rect.top) / rect.height) * canvasH;
+    for (const p of montagemMetrics.placements) {
+      if (x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h) {
+        return p.itemId;
+      }
+    }
+    return null;
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
-    if (!canvas || !isCalMode || !config.showMiniPhoto) return;
+    if (!canvas) return;
+    // Let middle-click and Space+left-click bubble up to the viewport pan handler
+    if (e.button !== 0 || (usesViewportZoom && isSpaceDownRef.current)) return;
+
+    if (isMontagem) {
+      const hitId = hitTestMontagemPhoto(e.clientX, e.clientY);
+      if (hitId && onOpenMontagemCrop) {
+        onOpenMontagemCrop(hitId);
+      }
+      return;
+    }
+
+    if (!isCalMode || !config.showMiniPhoto) return;
 
     const pt = clientToSheetCoords(e.clientX, e.clientY, canvas, config.orientation, mode);
     if (hitTestMini(pt.x, pt.y)) {
@@ -740,6 +1071,15 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    if (isMontagem) {
+      const hitId = hitTestMontagemPhoto(e.clientX, e.clientY);
+      const hovering = Boolean(hitId);
+      if (hovering !== isHoveringMontagemPhoto) {
+        setIsHoveringMontagemPhoto(hovering);
+      }
+      return;
+    }
 
     const pt = clientToSheetCoords(e.clientX, e.clientY, canvas, config.orientation, mode);
 
@@ -789,7 +1129,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
       f.type.startsWith('image/')
     );
     if (files.length === 0) return;
-    if (isSquareCropMode && onSelectPhotoFiles) {
+    if (isMontagem && onSelectMontagemFiles) {
+      onSelectMontagemFiles(files);
+    } else if (isSquareCropMode && onSelectPhotoFiles) {
       onSelectPhotoFiles(files);
     } else if (!isChaveiroBulk) {
       onSelectPhotoFile(files[0]);
@@ -799,7 +1141,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
   // Compute CSS display sizing based on zoom mode (single-sheet preview)
   const getCanvasStyle = (): React.CSSProperties => {
     if (zoomMode === 'fit') {
-      if (isCustom) {
+      if (isVariableSheet) {
         return isLandscape
           ? {
               width: 'min(100%, 880px)',
@@ -822,7 +1164,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
         : { height: 'min(calc(100vh - 210px), 780px)', maxWidth: '100%', aspectRatio: '2 / 3' };
     }
     const baseScale = zoomMode === '50' ? 0.22 : 0.42;
-    const scale = isCustom ? baseScale * (4500 / Math.max(canvasW, canvasH)) : baseScale;
+    const scale = isVariableSheet ? baseScale * (4500 / Math.max(canvasW, canvasH)) : baseScale;
     return {
       width: `${Math.round(canvasW * scale)}px`,
       height: `${Math.round(canvasH * scale)}px`,
@@ -973,47 +1315,124 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
               <span>Arraste a mini-foto no preview</span>
             </span>
           )}
+
+          {isMontagem && montagemItems.length > 0 && (
+            <span className="hidden xl:inline-flex items-center gap-1.5 text-xs text-zinc-400 whitespace-nowrap">
+              <Crop className="w-3.5 h-3.5 text-amber-400" />
+              <span>Clique em qualquer foto no canvas para recortar ou ativar 2×</span>
+            </span>
+          )}
         </div>
 
         {/* Zoom controls */}
-        <div className="flex items-center gap-1 p-0.5 bg-[#141820] border border-[#232832] rounded-md shrink-0">
-          {(
-            [
-              ['fit', 'Ajustar'],
-              ['50', 'Médio'],
-              ['100', 'Detalhe'],
-            ] as [ZoomMode, string][]
-          ).map(([z, label]) => (
+        {usesViewportZoom ? (
+          <div className="flex items-center gap-1 p-0.5 bg-[#141820] border border-[#232832] rounded-md shrink-0">
             <button
-              key={z}
               type="button"
-              onClick={() => setZoomMode(z)}
-              className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                zoomMode === z
-                  ? 'bg-[#262C37] text-zinc-100'
-                  : 'text-zinc-400 hover:text-zinc-200'
+              onClick={() => handleZoomByFactor(1 / 1.25)}
+              title="Diminuir zoom"
+              aria-label="Diminuir zoom"
+              className="p-1 text-zinc-300 hover:text-zinc-100 hover:bg-[#232834] rounded transition-colors cursor-pointer"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span
+              className="px-1.5 min-w-[44px] text-center text-[11px] font-mono tabular-nums text-amber-300 font-semibold select-none"
+              title="Zoom atual (scroll do mouse para ajustar · botão do meio ou Espaço+arrastar para mover)"
+            >
+              {Math.round(viewportView.zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => handleZoomByFactor(1.25)}
+              title="Aumentar zoom"
+              aria-label="Aumentar zoom"
+              className="p-1 text-zinc-300 hover:text-zinc-100 hover:bg-[#232834] rounded transition-colors cursor-pointer"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+            <span aria-hidden="true" className="w-px h-4 bg-[#262C37] mx-0.5" />
+            <button
+              type="button"
+              onClick={handleFitToScreen}
+              title="Ajustar folha na tela (Ctrl+0 ou duplo clique no fundo)"
+              className="px-2 py-1 text-[11px] font-medium text-zinc-300 hover:text-zinc-100 hover:bg-[#232834] rounded transition-colors cursor-pointer whitespace-nowrap"
+            >
+              Ajustar na tela
+            </button>
+            <button
+              type="button"
+              onClick={handleZoomTo100}
+              title="Zoom real 1:1 (100%)"
+              className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap font-mono ${
+                Math.abs(viewportView.zoom - 1) < 0.01
+                  ? 'bg-[#262C37] text-amber-300'
+                  : 'text-zinc-300 hover:text-zinc-100 hover:bg-[#232834]'
               }`}
             >
-              {label}
+              100%
             </button>
-          ))}
-        </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1 p-0.5 bg-[#141820] border border-[#232832] rounded-md shrink-0">
+            {(
+              [
+                ['fit', 'Ajustar'],
+                ['50', 'Médio'],
+                ['100', 'Detalhe'],
+              ] as [ZoomMode, string][]
+            ).map(([z, label]) => (
+              <button
+                key={z}
+                type="button"
+                onClick={() => setZoomMode(z)}
+                className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                  zoomMode === z
+                    ? 'bg-[#262C37] text-zinc-100'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Main Darkroom Preview Area */}
       <div
+        ref={viewportRef}
         onDragOver={(e) => {
           e.preventDefault();
           setIsFileDropOver(true);
         }}
         onDragLeave={() => setIsFileDropOver(false)}
         onDrop={handleDropOnPreview}
-        className={`relative flex-1 scroll-smooth p-4 sm:p-6 ${
+        onMouseDown={handleViewportMouseDown}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerUp}
+        onPointerCancel={handleViewportPointerUp}
+        onDoubleClick={(e) => {
+          if (usesViewportZoom && e.target === e.currentTarget) {
+            handleFitToScreen();
+          }
+        }}
+        className={`relative flex-1 ${
           isBulkMode
-            ? 'overflow-y-auto overflow-x-hidden'
-            : 'overflow-auto flex items-center justify-center'
+            ? 'overflow-y-auto overflow-x-hidden scroll-smooth p-4 sm:p-6'
+            : usesViewportZoom
+              ? 'overflow-hidden select-none touch-none'
+              : 'overflow-auto scroll-smooth p-4 sm:p-6 flex items-center justify-center'
         }`}
         style={{
+          cursor: usesViewportZoom
+            ? isPanning
+              ? 'grabbing'
+              : isSpaceDown
+                ? 'grab'
+                : 'default'
+            : undefined,
           backgroundImage:
             'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.045) 1px, transparent 0)',
           backgroundSize: '20px 20px',
@@ -1114,10 +1533,37 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
           </div>
         ) : (
           /* Single Sheet Frame + Canvas + SVG Guide Overlay (+ compact add button in Chaveiro mode) */
-          <div className="flex items-center justify-center gap-4">
           <div
-            className="relative shadow-[0_24px_70px_rgba(0,0,0,0.75)] ring-1 ring-white/10 select-none"
-            style={getCanvasStyle()}
+            className={
+              usesViewportZoom
+                ? 'absolute inset-0 pointer-events-none'
+                : 'flex items-center justify-center gap-4'
+            }
+          >
+          <div
+            className={
+              usesViewportZoom
+                ? 'pointer-events-auto select-none will-change-transform'
+                : 'relative shadow-[0_24px_70px_rgba(0,0,0,0.75)] ring-1 ring-white/10 select-none'
+            }
+            style={
+              usesViewportZoom
+                ? {
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    width: `${canvasW}px`,
+                    height: `${canvasH}px`,
+                    transformOrigin: '0 0',
+                    transform: `translate(${viewportView.pan.x}px, ${viewportView.pan.y}px) scale(${viewportView.zoom})`,
+                    boxShadow: `0 0 0 ${1 / Math.max(0.08, viewportView.zoom)}px rgba(255,255,255,0.12), 0 ${Math.round(
+                      18 / Math.max(0.08, viewportView.zoom)
+                    )}px ${Math.round(
+                      52 / Math.max(0.08, viewportView.zoom)
+                    )}px rgba(0,0,0,0.68)`,
+                  }
+                : getCanvasStyle()
+            }
           >
             <canvas
               ref={canvasRef}
@@ -1128,14 +1574,22 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
               onPointerUp={handlePointerUp}
               onPointerLeave={() => {
                 if (!dragStateRef.current.active) setIsHoveringMini(false);
+                setIsHoveringMontagemPhoto(false);
               }}
               className="block w-full h-full touch-none"
               style={{
-                cursor: isDraggingMini
-                  ? 'grabbing'
-                  : isHoveringMini
-                    ? 'grab'
-                    : 'default',
+                cursor:
+                  usesViewportZoom && isPanning
+                    ? 'grabbing'
+                    : usesViewportZoom && isSpaceDown
+                      ? 'grab'
+                      : isDraggingMini
+                        ? 'grabbing'
+                        : isHoveringMini
+                          ? 'grab'
+                          : isHoveringMontagemPhoto
+                            ? 'pointer'
+                            : 'default',
               }}
             />
 
@@ -1143,7 +1597,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
             {config.guideOpacity > 0 && (
               <svg
                 viewBox={
-                  isCustom
+                  isVariableSheet
                     ? `0 0 ${canvasW} ${canvasH}`
                     : isFixedPortraitMode
                       ? `0 0 ${SHEET_PORTRAIT_W} ${SHEET_PORTRAIT_H}`
@@ -1157,7 +1611,7 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
               >
                 <g
                   transform={
-                    isLandscape && !isCustom
+                    isLandscape && !isVariableSheet
                       ? `translate(0, ${dims.svgViewBoxW}) rotate(-90)`
                       : undefined
                   }
@@ -1363,6 +1817,36 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                       })}
                     </>
                   )}
+                  {mode === 'montagem' && montagemMetrics && (
+                    <>
+                      <rect
+                        x="4"
+                        y="4"
+                        width={canvasW - 8}
+                        height={canvasH - 8}
+                        fill="none"
+                        stroke="#94A3B8"
+                        strokeWidth={Math.max(6, Math.round(Math.max(canvasW, canvasH) * 0.0015))}
+                      />
+                      {montagemMetrics.placements.map((p) => {
+                        const strokeW = Math.max(5, Math.round(Math.max(canvasW, canvasH) * 0.0015));
+                        const dash = Math.max(20, Math.round(strokeW * 4.5));
+                        return (
+                          <rect
+                            key={p.itemId}
+                            x={p.x}
+                            y={p.y}
+                            width={p.w}
+                            height={p.h}
+                            fill={p.span === 2 ? 'rgba(245,158,11,0.14)' : 'rgba(6,182,212,0.12)'}
+                            stroke={p.span === 2 ? '#F59E0B' : '#06B6D4'}
+                            strokeWidth={strokeW}
+                            strokeDasharray={`${dash} ${Math.round(dash * 0.6)}`}
+                          />
+                        );
+                      })}
+                    </>
+                  )}
                 </g>
               </svg>
             )}
@@ -1374,7 +1858,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
               onClick={onAddChaveiroSheet}
               title="Adicionar folha"
               aria-label="Adicionar folha"
-              className="shrink-0 w-11 h-11 rounded-full bg-[#151A22] hover:bg-amber-500 border border-[#2F3746] hover:border-amber-400 text-zinc-200 hover:text-zinc-950 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              className={`pointer-events-auto shrink-0 w-11 h-11 rounded-full bg-[#151A22] hover:bg-amber-500 border border-[#2F3746] hover:border-amber-400 text-zinc-200 hover:text-zinc-950 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                usesViewportZoom ? 'absolute right-5 top-1/2 -translate-y-1/2 z-10' : ''
+              }`}
             >
               <Plus className="w-5 h-5" />
             </button>
@@ -1401,7 +1887,9 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                     ? 'Solte a foto do cliente para recortar em 3:4'
                     : isCustom
                       ? 'Solte 1 foto para abrir o recorte proporcional'
-                      : `Solte a foto ${spec.labelShort} para preencher a folha`}
+                      : isMontagem
+                        ? 'Solte uma ou mais fotos para adicionar à montagem'
+                        : `Solte a foto ${spec.labelShort} para preencher a folha`}
             </p>
             <p className="text-xs text-zinc-400">
               {isCalMode
@@ -1412,11 +1900,13 @@ export const PreviewCanvas: React.FC<PreviewCanvasProps> = ({
                     ? 'Abre recorte 3:4 com travamento simétrico e replica 9 vezes (grade 3×3)'
                     : isCustom && customMetrics
                       ? `Replica ${customMetrics.cols}×${customMetrics.rows} (${customMetrics.cols * customMetrics.rows} fotos) em ${dims.cmLabel} a 300 ppcm`
-                      : isSquareCropMode
-                        ? polaroidBulkItems.length >= 1
-                          ? 'As fotos já carregadas serão preservadas · exportação automática em .ZIP (300 ppcm)'
-                          : '1 foto abre recorte 1:1 · 2+ fotos entram no modo Lote (.ZIP)'
-                        : `Preenchimento automático das ${spec.cols * spec.rows} posições ${spec.labelShort} na folha 10×15`}
+                      : isMontagem
+                        ? `Grade automática uniforme em ${dims.cmLabel} a 300 ppcm`
+                        : isSquareCropMode
+                          ? polaroidBulkItems.length >= 1
+                            ? 'As fotos já carregadas serão preservadas · exportação automática em .ZIP (300 ppcm)'
+                            : '1 foto abre recorte 1:1 · 2+ fotos entram no modo Lote (.ZIP)'
+                          : `Preenchimento automático das ${spec.cols * spec.rows} posições ${spec.labelShort} na folha 10×15`}
             </p>
           </div>
         )}
