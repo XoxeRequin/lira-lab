@@ -197,6 +197,7 @@ export const STORAGE_KEYS = {
   BOLA_NATAL_SCALE_PERCENT: 'lira_lab_bola_natal_scale_percent_v1',
   BOLA_NATAL_GUIDE_WIDTH_PX: 'lira_lab_bola_natal_guide_width_px_v1',
   printScaleForMode: (mode: EditorMode) => `lira_lab_scale_percent_${mode}_v1`,
+  cornerCropMarksForMode: (mode: EditorMode) => `lira_lab_corner_crop_marks_${mode}_v1`,
   presetForMode: (mode: EditorMode) => `lira_lab_preset_${mode}_v1`,
 } as const;
 
@@ -215,6 +216,7 @@ export interface LayoutConfig {
   gridGapHMm: number;    // gap between columns in mm
   gridGapVMm: number;    // gap between rows in mm
   cutLinesMode: CutLinesMode;
+  cornerCropMarksMode: CutLinesMode; // outer guillotine crop marks used in '3x4_cal' and '3x4_cliente'
   printScalePercent: number; // calibration scale (%) used in '3x4_cal', '5x5', '5x7', '3x4_cliente'
 
   // Pocket calendar (2027) — used only in '3x4_cal'
@@ -332,6 +334,7 @@ export const SVG_DEFAULT_CONFIG: LayoutConfig = {
   gridGapHMm: 10 / PPMM, // 0.3333... mm -> 10 px
   gridGapVMm: 8 / PPMM,  // 0.2666... mm -> 8 px
   cutLinesMode: 'preview',
+  cornerCropMarksMode: 'both',
   printScalePercent: PRINT_SCALE_3X4_CAL_DEFAULT_PERCENT,
 
   calXCm: 87 / PPCM,     // 0.29 cm -> 87 px
@@ -389,6 +392,7 @@ export const SVG_DEFAULT_5X5_CONFIG: LayoutConfig = {
   gridGapHMm: 0,
   gridGapVMm: 0,
   showMiniPhoto: false,
+  cornerCropMarksMode: 'off',
   printScalePercent: PRINT_SCALE_DEFAULT_PERCENT,
 };
 
@@ -399,6 +403,7 @@ export const SVG_DEFAULT_5X7_CONFIG: LayoutConfig = {
   gridGapHMm: 0,
   gridGapVMm: 0,
   showMiniPhoto: false,
+  cornerCropMarksMode: 'off',
   printScalePercent: PRINT_SCALE_DEFAULT_PERCENT,
 };
 
@@ -410,6 +415,7 @@ export const SVG_DEFAULT_POLAROID_CONFIG: LayoutConfig = {
   gridGapVMm: 0,
   showMiniPhoto: false,
   cutLinesMode: 'preview',
+  cornerCropMarksMode: 'off',
   polaroidPhotoSizeCm: PHOTO_POLAROID_DEFAULT_CM, // 7.55 cm = 2265 px
   polaroidCaption: '',
   polaroidFont: 'Caveat',
@@ -427,6 +433,7 @@ export const SVG_DEFAULT_BOLA_NATAL_CONFIG: LayoutConfig = {
   gridGapVMm: 0,
   showMiniPhoto: false,
   cutLinesMode: 'both',
+  cornerCropMarksMode: 'off',
   bolaSizeCm: BOLA_NATAL_DEFAULT_SIZE_CM,
   bolaGapCm: BOLA_NATAL_DEFAULT_GAP_CM,
   bolaScalePercent: BOLA_NATAL_DEFAULT_SCALE_PERCENT,
@@ -442,6 +449,7 @@ export const SVG_DEFAULT_3X4_CLIENTE_CONFIG: LayoutConfig = {
   gridGapVMm: 8 / PPMM,  // 0.27 mm -> 8 px
   showMiniPhoto: false,
   cutLinesMode: 'both',
+  cornerCropMarksMode: 'both',
   printScalePercent: PRINT_SCALE_DEFAULT_PERCENT,
   clienteChaveiroMode: false,
   clienteSwapCounts: false,
@@ -456,6 +464,7 @@ export const SVG_DEFAULT_CUSTOM_CONFIG: LayoutConfig = {
   gridGapVMm: 0,
   showMiniPhoto: false,
   cutLinesMode: 'preview',
+  cornerCropMarksMode: 'off',
   customSheetId: CUSTOM_DEFAULT_SHEET_ID,
   customPhotoWCm: CUSTOM_DEFAULT_PHOTO_W_CM,
   customPhotoHCm: CUSTOM_DEFAULT_PHOTO_H_CM,
@@ -477,6 +486,7 @@ export const SVG_DEFAULT_MONTAGEM_CONFIG: LayoutConfig = {
   gridGapVMm: 0,
   showMiniPhoto: false,
   cutLinesMode: 'preview',
+  cornerCropMarksMode: 'off',
   montagemSheetId: MONTAGEM_DEFAULT_SHEET_ID,
   montagemGapXCm: MONTAGEM_DEFAULT_GAP_CM,
   montagemGapYCm: MONTAGEM_DEFAULT_GAP_CM,

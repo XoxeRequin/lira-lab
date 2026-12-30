@@ -3060,6 +3060,44 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           )}
         </div>
         )}
+
+        {(isCalMode || isClienteMode) && (
+          <div className="space-y-1.5 pt-1">
+            <span className="text-xs font-medium text-zinc-300 block">
+              Cantoneiras de corte (externas)
+            </span>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B0D10] border border-[#232832] rounded-lg">
+              {(
+                [
+                  ['off', 'Desligadas'],
+                  ['preview', 'Só Preview'],
+                  ['both', 'Com Exportação'],
+                ] as [CutLinesMode, string][]
+              ).map(([cropMode, label]) => (
+                <button
+                  key={cropMode}
+                  type="button"
+                  onClick={() =>
+                    onChangeConfig((prev) => ({
+                      ...prev,
+                      cornerCropMarksMode: cropMode,
+                    }))
+                  }
+                  className={`px-2 py-1.5 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    (config.cornerCropMarksMode ?? 'both') === cropMode
+                      ? 'bg-amber-500 text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-zinc-500 leading-snug">
+              Guias em L e divisores externos para guilhotina / régua (acompanham a calibração).
+            </p>
+          </div>
+        )}
       </AccordionSection>
 
       {/* 3b. Fundo da Montagem — only in 'montagem' */}

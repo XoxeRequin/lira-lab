@@ -12,6 +12,7 @@ import {
   BOLA_NATAL_MIN_SCALE_PERCENT,
   ChaveiroBulkItem,
   ChaveiroPhotoSlot,
+  CutLinesMode,
   DEFAULT_CALENDAR_ASSET_URL,
   EDITOR_MODES,
   EditorMode,
@@ -41,7 +42,10 @@ import {
   normalizeCustomConfig,
 } from './utils/canvasRenderer';
 import { ensureGoogleFontLoaded } from './utils/googleFonts';
-import { buildStandaloneOfflineHtml } from './utils/offlineHtmlGenerator';
+import {
+  buildStandaloneOfflineHtml,
+  readEmbeddedOfflineSeed,
+} from './utils/offlineHtmlGenerator';
 
 function loadImageFromUrl(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
@@ -223,6 +227,23 @@ function readStoredConfigForMode(mode: EditorMode): LayoutConfig {
       // Ignore storage access errors
     }
   }
+  if (mode === '3x4_cal' || mode === '3x4_cliente') {
+    try {
+      const savedCornerMarks = localStorage.getItem(STORAGE_KEYS.cornerCropMarksForMode(mode));
+      if (
+        savedCornerMarks === 'off' ||
+        savedCornerMarks === 'preview' ||
+        savedCornerMarks === 'both'
+      ) {
+        merged = {
+          ...merged,
+          cornerCropMarksMode: savedCornerMarks as CutLinesMode,
+        };
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
   if (mode === 'custom') {
     merged = normalizeCustomConfig(merged);
   }
@@ -295,6 +316,19 @@ export default function App() {
             localStorage.setItem(
               STORAGE_KEYS.printScaleForMode(mode),
               String(nextModeConfig.printScalePercent)
+            );
+          } catch {
+            // Ignore storage access errors
+          }
+        }
+        if (
+          (mode === '3x4_cal' || mode === '3x4_cliente') &&
+          nextModeConfig.cornerCropMarksMode !== prevModeConfig.cornerCropMarksMode
+        ) {
+          try {
+            localStorage.setItem(
+              STORAGE_KEYS.cornerCropMarksForMode(mode),
+              nextModeConfig.cornerCropMarksMode
             );
           } catch {
             // Ignore storage access errors
@@ -438,11 +472,13 @@ export default function App() {
     [mode, showToast]
   );
 
-  // Load embedded 2027.png default + check localStorage cached calendar on mount
+  // Load embedded 2027.png default (or offline Base64 seed) + check localStorage cached calendar on mount
   useEffect(() => {
     let cancelled = false;
+    const offlineSeed = readEmbeddedOfflineSeed();
+    const defaultCalSrc = offlineSeed?.defaultCalendarDataUrl || DEFAULT_CALENDAR_ASSET_URL;
 
-    loadImageFromUrl(DEFAULT_CALENDAR_ASSET_URL)
+    loadImageFromUrl(defaultCalSrc)
       .then((defaultImg) => {
         if (cancelled) return;
         setDefaultCalendarImg(defaultImg);
@@ -453,7 +489,7 @@ export default function App() {
         } catch {
           savedCalUrl = null;
         }
-        if (!savedCalUrl) {
+        if (!savedCalUrl && !offlineSeed?.customCalendarDataUrl) {
           setCalendarImg(defaultImg);
           setIsCustomCalendar(false);
           setConfigsByMode((prevAll) => ({
@@ -470,8 +506,14 @@ export default function App() {
       });
 
     try {
-      const savedCalUrl = localStorage.getItem(STORAGE_KEYS.CALENDAR_DATA_URL);
-      const savedCalName = localStorage.getItem(STORAGE_KEYS.CALENDAR_NAME);
+      const savedCalUrl =
+        localStorage.getItem(STORAGE_KEYS.CALENDAR_DATA_URL) ||
+        offlineSeed?.customCalendarDataUrl ||
+        null;
+      const savedCalName =
+        localStorage.getItem(STORAGE_KEYS.CALENDAR_NAME) ||
+        offlineSeed?.customCalendarName ||
+        null;
       if (savedCalUrl) {
         loadImageFromUrl(savedCalUrl)
           .then((img) => {
@@ -1621,6 +1663,12 @@ export default function App() {
           String(configToSave.printScalePercent)
         );
       }
+      if (mode === '3x4_cal' || mode === '3x4_cliente') {
+        localStorage.setItem(
+          STORAGE_KEYS.cornerCropMarksForMode(mode),
+          configToSave.cornerCropMarksMode
+        );
+      }
       const item = EDITOR_MODES.find((m) => m.id === mode);
       showToast(`Padrão salvo para o modo ${item?.shortLabel || mode}.`);
     } catch {
@@ -1654,6 +1702,16 @@ export default function App() {
         localStorage.setItem(
           STORAGE_KEYS.printScaleForMode(mode),
           String(base.printScalePercent)
+        );
+      } catch {
+        // Ignore storage access errors
+      }
+    }
+    if (mode === '3x4_cal' || mode === '3x4_cliente') {
+      try {
+        localStorage.setItem(
+          STORAGE_KEYS.cornerCropMarksForMode(mode),
+          base.cornerCropMarksMode
         );
       } catch {
         // Ignore storage access errors
@@ -1881,26 +1939,33 @@ export default function App() {
     showToast,
   ]);
 
-  const handleDownloadOfflineHtml = useCallback(() => {
-    const defaultCalUri = defaultCalendarImg
-      ? canvasSourceToDataUrl(defaultCalendarImg)
-      : canvasSourceToDataUrl(calendarImg);
+  const handleDownloadOfflineHtml = useCallback(async () => {
+    showToast('Gerando HTML único offline atualizado...');
+    try {
+      const defaultCalUri = defaultCalendarImg
+        ? canvasSourceToDataUrl(defaultCalendarImg)
+        : canvasSourceToDataUrl(calendarImg);
 
-    const html = buildStandaloneOfflineHtml({
-      defaultCalendarDataUrl: defaultCalUri,
-      customCalendarDataUrl: calendarDataUrl,
-      customCalendarName: calendarName,
-    });
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'lira-lab-montagem-offline.html';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
-    showToast('Arquivo HTML único offline baixado com os 6 modos embutidos.');
+      const html = await buildStandaloneOfflineHtml({
+        defaultCalendarDataUrl: defaultCalUri,
+        customCalendarDataUrl: calendarDataUrl,
+        customCalendarName: calendarName,
+      });
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'lira-lab-montagem-offline.html';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast(
+        `Arquivo HTML único offline baixado com os ${EDITOR_MODES.length} modos atualizados.`
+      );
+    } catch {
+      showToast('Não foi possível gerar o arquivo HTML único offline.');
+    }
   }, [calendarDataUrl, calendarImg, calendarName, defaultCalendarImg, showToast]);
 
   // Global keyboard shortcuts: Ctrl+Enter and Ctrl+S (disabled while crop modal is open)

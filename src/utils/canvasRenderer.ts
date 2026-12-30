@@ -1046,6 +1046,120 @@ export function buildBulkItemLayoutConfig(
   };
 }
 
+function drawCornerCropMarks(
+  ctx: CanvasRenderingContext2D,
+  photoRects: PixelRect[],
+  cols: number,
+  rows: number,
+  isExport: boolean,
+  calendarRect?: PixelRect
+): void {
+  if (photoRects.length === 0 || cols <= 0 || rows <= 0) return;
+
+  const colBounds: { left: number; right: number }[] = [];
+  for (let col = 0; col < cols; col++) {
+    const r = photoRects[col];
+    if (!r) continue;
+    colBounds.push({ left: r.x, right: r.x + r.w });
+  }
+
+  const rowBounds: { top: number; bottom: number }[] = [];
+  for (let row = 0; row < rows; row++) {
+    const r = photoRects[row * cols];
+    if (!r) continue;
+    rowBounds.push({ top: r.y, bottom: r.y + r.h });
+  }
+
+  if (colBounds.length === 0 || rowBounds.length === 0) return;
+
+  const minX = colBounds[0].left;
+  const maxX = colBounds[colBounds.length - 1].right;
+  const minY = rowBounds[0].top;
+  const maxY = rowBounds[rowBounds.length - 1].bottom;
+
+  // At 300 ppcm (30 px/mm): ~1.5 mm offset, ~5 mm mark length
+  const offset = Math.round(1.5 * PPMM);
+  const len = Math.round(5 * PPMM);
+
+  // In 3x4 + Calendário, avoid stamping vertical bottom marks over the dark-green calendar art
+  // by placing them on the white margin below the calendar when the calendar sits right below row 2.
+  const calOverlapsBottomTicks =
+    Boolean(calendarRect && calendarRect.w > 0 && calendarRect.h > 0) &&
+    (calendarRect!.x < maxX + offset + len) &&
+    (calendarRect!.x + calendarRect!.w > minX - offset - len) &&
+    (calendarRect!.y < maxY + offset + len) &&
+    (calendarRect!.y + calendarRect!.h > maxY);
+
+  const bottomTickStartY = calOverlapsBottomTicks
+    ? Math.max(maxY, calendarRect!.y + calendarRect!.h) + offset
+    : maxY + offset;
+
+  ctx.save();
+  ctx.strokeStyle = isExport ? '#262930' : '#1E293B';
+  ctx.lineWidth = isExport ? 3 : 4;
+  ctx.lineCap = 'square';
+  ctx.setLineDash([]);
+  ctx.beginPath();
+
+  const drawH = (x1: number, x2: number, y: number) => {
+    ctx.moveTo(x1, y);
+    ctx.lineTo(x2, y);
+  };
+  const drawV = (x: number, y1: number, y2: number) => {
+    ctx.moveTo(x, y1);
+    ctx.lineTo(x, y2);
+  };
+
+  // 1. 4 outer corners (L-shaped ticks pointing strictly outward from the photo block)
+  // Top-left
+  drawH(minX - offset, minX - offset - len, minY);
+  drawV(minX, minY - offset, minY - offset - len);
+  // Top-right
+  drawH(maxX + offset, maxX + offset + len, minY);
+  drawV(maxX, minY - offset, minY - offset - len);
+  // Bottom-left
+  drawH(minX - offset, minX - offset - len, maxY);
+  drawV(minX, bottomTickStartY, bottomTickStartY + len);
+  // Bottom-right
+  drawH(maxX + offset, maxX + offset + len, maxY);
+  drawV(maxX, bottomTickStartY, bottomTickStartY + len);
+
+  // 2. Between columns (top & bottom outer edges)
+  for (let col = 0; col < colBounds.length - 1; col++) {
+    const prevRight = colBounds[col].right;
+    const nextLeft = colBounds[col + 1].left;
+    if (Math.abs(nextLeft - prevRight) <= 1) {
+      const seamX = Math.round((prevRight + nextLeft) / 2);
+      drawV(seamX, minY - offset, minY - offset - len);
+      drawV(seamX, bottomTickStartY, bottomTickStartY + len);
+    } else {
+      drawV(prevRight, minY - offset, minY - offset - len);
+      drawV(nextLeft, minY - offset, minY - offset - len);
+      drawV(prevRight, bottomTickStartY, bottomTickStartY + len);
+      drawV(nextLeft, bottomTickStartY, bottomTickStartY + len);
+    }
+  }
+
+  // 3. Between rows (left & right outer edges)
+  for (let row = 0; row < rowBounds.length - 1; row++) {
+    const prevBottom = rowBounds[row].bottom;
+    const nextTop = rowBounds[row + 1].top;
+    if (Math.abs(nextTop - prevBottom) <= 1) {
+      const seamY = Math.round((prevBottom + nextTop) / 2);
+      drawH(minX - offset, minX - offset - len, seamY);
+      drawH(maxX + offset, maxX + offset + len, seamY);
+    } else {
+      drawH(minX - offset, minX - offset - len, prevBottom);
+      drawH(minX - offset, minX - offset - len, nextTop);
+      drawH(maxX + offset, maxX + offset + len, prevBottom);
+      drawH(maxX + offset, maxX + offset + len, nextTop);
+    }
+  }
+
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function renderSheetToCanvas(
   canvas: HTMLCanvasElement,
   options: RenderOptions
@@ -1410,6 +1524,24 @@ export function renderSheetToCanvas(
         ctx.restore();
       }
     }
+  }
+
+  // 6. Outer corner crop marks (independent of cutLinesMode; only in '3x4_cal' and '3x4_cliente')
+  const supportsCornerCropMarks = mode === '3x4_cal' || mode === '3x4_cliente';
+  const cornerCropMode = config.cornerCropMarksMode ?? 'both';
+  const shouldDrawCornerCropMarks =
+    supportsCornerCropMarks &&
+    (cornerCropMode === 'both' || (!isExport && cornerCropMode === 'preview'));
+
+  if (shouldDrawCornerCropMarks) {
+    drawCornerCropMarks(
+      ctx,
+      geom.photoRects,
+      spec.cols,
+      spec.rows,
+      isExport,
+      hasCalendar ? geom.calendarRect : undefined
+    );
   }
 
   ctx.restore();
